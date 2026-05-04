@@ -33,7 +33,7 @@ const config: Config = {
         warning: "#E0A852",
       },
       fontFamily: {
-        display: ["Inter", "system-ui", "sans-serif"],
+        display: ["Georgia", "Playfair Display", "serif"],
         body: ["system-ui", "sans-serif"],
         mono: ["JetBrains Mono", "monospace"],
       },
