@@ -9,13 +9,14 @@ const API = "/api/comandas";
 
 export const comandaKeys = {
   all: ["comandas"] as const,
-  list: (status?: string) => [...comandaKeys.all, "list", status] as const,
+  list: (params: Record<string, string | undefined>) =>
+    [...comandaKeys.all, "list", params] as const,
   detail: (id: number) => [...comandaKeys.all, id] as const,
 };
 
 export function useComandasAbertas() {
   return useQuery({
-    queryKey: comandaKeys.list("aberta"),
+    queryKey: comandaKeys.list({ status: "aberta" }),
     queryFn: async (): Promise<ComandaAPI[]> => {
       const res = await fetch(`${API}?status=aberta&limit=50`);
       const json = await res.json();
@@ -26,12 +27,23 @@ export function useComandasAbertas() {
   });
 }
 
-export function useComandasHistorico(status?: string) {
+export interface HistoricoParams {
+  status?: string;
+  date?: string; // "YYYY-MM-DD" — filtrar por dia
+}
+
+export function useComandasHistorico(params: HistoricoParams = {}) {
+  const { status = "todos", date } = params;
+
   return useQuery({
-    queryKey: comandaKeys.list(status || "todos"),
+    queryKey: comandaKeys.list({ status, date }),
     queryFn: async (): Promise<ComandaAPI[]> => {
-      const s = status || "todos";
-      const res = await fetch(`${API}?status=${s}&limit=100`);
+      const qs = new URLSearchParams();
+      qs.set("status", status);
+      qs.set("limit", "200");
+      if (date) qs.set("date", date);
+
+      const res = await fetch(`${API}?${qs}`);
       const json = await res.json();
       if (!res.ok) throw new Error(json.error);
       return json.data;
@@ -123,7 +135,7 @@ export function useAddItem() {
     },
     onSuccess: (_, { comandaId }) => {
       qc.invalidateQueries({ queryKey: comandaKeys.detail(comandaId) });
-      qc.invalidateQueries({ queryKey: comandaKeys.list("aberta") });
+      qc.invalidateQueries({ queryKey: comandaKeys.list({ status: "aberta" }) });
     },
   });
 }
@@ -148,7 +160,7 @@ export function useRemoveItem() {
     },
     onSuccess: (_, { comandaId }) => {
       qc.invalidateQueries({ queryKey: comandaKeys.detail(comandaId) });
-      qc.invalidateQueries({ queryKey: comandaKeys.list("aberta") });
+      qc.invalidateQueries({ queryKey: comandaKeys.list({ status: "aberta" }) });
     },
   });
 }
