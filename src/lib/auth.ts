@@ -3,6 +3,8 @@ import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
 
+const BASE_URL = process.env.BETTER_AUTH_URL || "http://localhost:3000";
+
 export const auth = betterAuth({
   database: drizzleAdapter(db, {
     provider: "sqlite",
@@ -13,20 +15,33 @@ export const auth = betterAuth({
       verification: schema.verification,
     },
   }),
+
   emailAndPassword: {
     enabled: true,
     requireEmailVerification: false,
+    minPasswordLength: 8,
   },
+
   session: {
-    expiresIn: 60 * 60 * 24 * 7,
-    updateAge: 60 * 60 * 24,
+    expiresIn: 60 * 60 * 24 * 7,   // 7 dias
+    updateAge: 60 * 60 * 24,        // renovar sessão a cada 24h
     cookieCache: {
       enabled: true,
-      maxAge: 5 * 60,
+      maxAge: 5 * 60,               // cache de 5 minutos (reduz leituras no banco)
     },
   },
+
+  // Origens confiáveis — previne ataques CSRF
+  // Adicione aqui o domínio de produção quando for deployar
+  trustedOrigins: [
+    BASE_URL,
+    "http://localhost:3000",
+    "http://127.0.0.1:3000",
+  ],
+
   secret: process.env.BETTER_AUTH_SECRET!,
-  baseURL: process.env.BETTER_AUTH_URL || "http://localhost:3000",
+  baseURL: BASE_URL,
 });
 
 export type Session = typeof auth.$Infer.Session;
+export type User = typeof auth.$Infer.Session.user;
