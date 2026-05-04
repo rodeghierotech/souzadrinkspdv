@@ -13,6 +13,7 @@ import {
   LogOut,
   Wine,
   ChevronRight,
+  Zap,
 } from "lucide-react";
 
 interface SidebarProps {
@@ -20,9 +21,10 @@ interface SidebarProps {
 }
 
 const navItems = [
-  { href: "/pdv", label: "PDV", icon: LayoutGrid, description: "Caixa" },
-  { href: "/comandas", label: "Comandas", icon: ClipboardList, description: "Histórico" },
-  { href: "/produtos", label: "Produtos", icon: Package, description: "Cadastro" },
+  { href: "/pdv", label: "PDV", icon: LayoutGrid, description: "Caixa", exact: true },
+  { href: "/pdv/rapido", label: "Venda Rápida", icon: Zap, description: "Sem comanda", exact: false },
+  { href: "/comandas", label: "Comandas", icon: ClipboardList, description: "Histórico", exact: false },
+  { href: "/produtos", label: "Produtos", icon: Package, description: "Cadastro", exact: false },
 ];
 
 export function Sidebar({ user }: SidebarProps) {
@@ -68,7 +70,9 @@ export function Sidebar({ user }: SidebarProps) {
       {/* Navegação */}
       <nav className="flex-1 p-3 space-y-1 overflow-y-auto" aria-label="Menu principal">
         {navItems.map((item) => {
-          const isActive = pathname.startsWith(item.href);
+          const isActive = item.exact
+            ? pathname === item.href
+            : pathname === item.href || pathname.startsWith(item.href + "/");
           const Icon = item.icon;
 
           return (
