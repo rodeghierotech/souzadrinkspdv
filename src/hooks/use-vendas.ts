@@ -1,0 +1,84 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import type { FormaPagamento } from "@/db/schema";
+
+const API = "/api/vendas";
+
+// ─── Types ───────────────────────────────────────────────────────────────────
+
+export interface VendaItemPayload {
+  produtoId: number;
+  quantidade: number;
+}
+
+export interface VendaPayload {
+  itens: VendaItemPayload[];
+  formaPagamento: FormaPagamento;
+  valorRecebido?: number;
+}
+
+export interface VendaItemAPI {
+  id: number;
+  vendaId: number;
+  produtoId: number;
+  nomeProduto: string;
+  quantidade: number;
+  precoUnitario: number;
+  subtotal: number;
+}
+
+export interface VendaAPI {
+  id: number;
+  total: number;
+  formaPagamento: FormaPagamento;
+  valorRecebido: number | null;
+  troco: number | null;
+  createdAt: string | null;
+  itens: VendaItemAPI[];
+}
+
+// ─── Carrinho local (estado puro, sem banco) ──────────────────────────────────
+
+export interface CartItem {
+  produtoId: number;
+  nome: string;
+  preco: number;
+  quantidade: number;
+}
+
+// ─── Hooks ───────────────────────────────────────────────────────────────────
+
+export const vendaKeys = {
+  all: ["vendas"] as const,
+  list: () => [...vendaKeys.all, "list"] as const,
+};
+
+export function useVendas() {
+  return useQuery({
+    queryKey: vendaKeys.list(),
+    queryFn: async (): Promise<VendaAPI[]> => {
+      const res = await fetch(`${API}?limit=50`);
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error);
+      return json.data;
+    },
+  });
+}
+
+export function useFinalizarVenda() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (payload: VendaPayload): Promise<VendaAPI> => {
+      const res = await fetch(API, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error ?? "Erro ao registrar venda");
+      return json.data;
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: vendaKeys.all });
+    },
+  });
+}

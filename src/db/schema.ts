@@ -103,6 +103,34 @@ export const comandaItem = sqliteTable("comanda_item", {
   createdAt: integer("created_at", { mode: "timestamp" }).notNull().default(sql`(unixepoch())`),
 });
 
+// ─── Venda Rápida (sem comanda) ───────────────────────────────────────────────
+
+export const formasPagamento = ["dinheiro", "cartao", "pix"] as const;
+export type FormaPagamento = (typeof formasPagamento)[number];
+
+export const venda = sqliteTable("venda", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  total: real("total").notNull(),
+  formaPagamento: text("forma_pagamento", { enum: formasPagamento }).notNull(),
+  valorRecebido: real("valor_recebido"),   // preenchido apenas quando dinheiro
+  troco: real("troco"),                    // preenchido apenas quando dinheiro
+  createdAt: integer("created_at", { mode: "timestamp" }).notNull().default(sql`(unixepoch())`),
+});
+
+export const vendaItem = sqliteTable("venda_item", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  vendaId: integer("venda_id")
+    .notNull()
+    .references(() => venda.id, { onDelete: "cascade" }),
+  produtoId: integer("produto_id")
+    .notNull()
+    .references(() => produto.id),
+  nomeProduto: text("nome_produto").notNull(),   // snapshot do nome no momento da venda
+  quantidade: integer("quantidade").notNull().default(1),
+  precoUnitario: real("preco_unitario").notNull(),
+  subtotal: real("subtotal").notNull(),
+});
+
 // ─── Types ───────────────────────────────────────────────────────────────────
 
 export type Produto = typeof produto.$inferSelect;
@@ -111,3 +139,7 @@ export type Comanda = typeof comanda.$inferSelect;
 export type NovaComanda = typeof comanda.$inferInsert;
 export type ComandaItem = typeof comandaItem.$inferSelect;
 export type NovoComandaItem = typeof comandaItem.$inferInsert;
+export type Venda = typeof venda.$inferSelect;
+export type NovaVenda = typeof venda.$inferInsert;
+export type VendaItem = typeof vendaItem.$inferSelect;
+export type NovoVendaItem = typeof vendaItem.$inferInsert;
