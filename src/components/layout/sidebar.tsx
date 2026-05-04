@@ -23,7 +23,7 @@ interface SidebarProps {
 const navItems = [
   { href: "/pdv", label: "PDV", icon: LayoutGrid, description: "Caixa", exact: true },
   { href: "/pdv/rapido", label: "Venda Rápida", icon: Zap, description: "Sem comanda", exact: false },
-  { href: "/comandas", label: "Comandas", icon: ClipboardList, description: "Histórico", exact: false },
+  { href: "/historico", label: "Histórico", icon: ClipboardList, description: "Comandas + filtro", exact: false },
   { href: "/produtos", label: "Produtos", icon: Package, description: "Cadastro", exact: false },
 ];
 
