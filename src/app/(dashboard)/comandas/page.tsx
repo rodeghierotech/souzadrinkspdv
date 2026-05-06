@@ -4,7 +4,6 @@ import { useState } from "react";
 import { useComandasHistorico } from "@/hooks/use-comandas";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
 import { ComandaDetail } from "@/components/pdv/comanda-detail";
 import {
   ClipboardList,
@@ -28,7 +27,8 @@ const STATUS_TABS = [
 export default function ComandasPage() {
   const [status, setStatus] = useState("todos");
   const [selected, setSelected] = useState<ComandaAPI | null>(null);
-  const { data: comandas = [], isLoading, refetch, isFetching } = useComandasHistorico(status);
+  const { data: comandas = [], isLoading, refetch, isFetching } =
+  useComandasHistorico({ status });
 
   // Stats
   const stats = {
@@ -167,7 +167,7 @@ export default function ComandasPage() {
                             </div>
                             {comanda.observacao && (
                               <p className="text-text-muted text-xs italic mt-1 truncate">
-                                "{comanda.observacao}"
+                                &quot;{comanda.observacao}&quot;
                               </p>
                             )}
                           </div>

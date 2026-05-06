@@ -140,11 +140,10 @@ export async function POST(request: NextRequest) {
     ) / 100;
 
     // Calcular desconto e total final (servidor é fonte da verdade)
-    let valorDesconto = 0;
     let totalFinal = subtotal;
 
     try {
-      ({ valorDesconto, totalFinal } = calcularDesconto(
+      ({ totalFinal } = calcularDesconto(
         subtotal,
         descontoValor,
         descontoPercentual

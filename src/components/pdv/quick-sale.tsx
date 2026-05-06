@@ -9,6 +9,11 @@ import {
   type VendaAPI,
   type DescontoState,
 } from "@/hooks/use-vendas";
+import {
+  usePromocoesAtivas,
+  melhorPromocaoPara,
+  aplicarPromocao,
+} from "@/hooks/use-promocoes";
 import type { FormaPagamento } from "@/db/schema";
 import { ReceiptModal } from "@/components/pdv/receipt-modal";
 import { DiscountModal } from "@/components/pdv/discount-modal";
@@ -19,28 +24,18 @@ import { useBarcodeScanner } from "@/hooks/use-barcode";
 import {
   formatCurrency,
   getCategoriaEmoji,
-  getCategoriaColor,
   cn,
 } from "@/lib/utils";
 import {
-  ShoppingCart,
-  Minus,
-  Trash2,
-  Search,
-  Scan,
-  CreditCard,
-  Banknote,
-  Smartphone,
-  CheckCircle,
-  AlertCircle,
-  RotateCcw,
-  Tag,
-  X,
+  ShoppingCart, Minus, Trash2, Search, Scan,
+  CreditCard, Banknote, Smartphone, CheckCircle,
+  AlertCircle, RotateCcw, Tag, X, Flame,
 } from "lucide-react";
 import { toast } from "sonner";
 import type { ProdutoAPI } from "@/types";
 
-// ─── Filtro de categorias ─────────────────────────────────────────────────────
+// ─── Constantes ───────────────────────────────────────────────────────────────
+
 const CATEGORIAS = [
   { value: "todos", label: "Todos" },
   { value: "cerveja", label: "🍺 Cerveja" },
@@ -56,30 +51,23 @@ const FORMAS: { value: FormaPagamento; label: string; icon: React.ElementType }[
   { value: "pix", label: "Pix", icon: Smartphone },
 ];
 
-// ─── Cálculo preciso do subtotal (frontend, apenas para exibição) ─────────────
+// ─── Subtotal usa precoComPromocao (preço já com desconto automático) ─────────
 function calcSubtotal(cart: CartItem[]): number {
   return Math.round(
-    cart.reduce((acc, item) => acc + item.preco * item.quantidade, 0) * 100
+    cart.reduce((acc, item) => acc + item.precoComPromocao * item.quantidade, 0) * 100
   ) / 100;
 }
 
 // ─── Componente ───────────────────────────────────────────────────────────────
 export function QuickSale() {
-  // ── Estado do carrinho ──
   const [cart, setCart] = useState<CartItem[]>([]);
   const [desconto, setDesconto] = useState<DescontoState | null>(null);
   const [showDiscountModal, setShowDiscountModal] = useState(false);
-
-  // ── Pagamento ──
   const [formaPagamento, setFormaPagamento] = useState<FormaPagamento>("dinheiro");
   const [valorRecebidoRaw, setValorRecebidoRaw] = useState<string>("");
-
-  // ── Feedback visual ──
   const [lastAdded, setLastAdded] = useState<number | null>(null);
   const [receiptVenda, setReceiptVenda] = useState<VendaAPI | null>(null);
   const [showReceipt, setShowReceipt] = useState(false);
-
-  // ── Produtos ──
   const [search, setSearch] = useState("");
   const [categoria, setCategoria] = useState("todos");
   const searchRef = useRef<HTMLInputElement>(null);
@@ -89,32 +77,31 @@ export function QuickSale() {
     categoria: categoria !== "todos" ? categoria : undefined,
   });
 
+  // Promoções ativas — revalida a cada 60s automaticamente
+  const { data: promocoesAtivas = [] } = usePromocoesAtivas();
+
   const finalizarMutation = useFinalizarVenda();
 
-  // ─── Valores derivados ────────────────────────────────────────────────────
+  // ── Valores derivados ──────────────────────────────────────────────────────
 
   const subtotal = calcSubtotal(cart);
   const totalItens = cart.reduce((a, i) => a + i.quantidade, 0);
 
-  // Desconto e total final — espelha cálculo do servidor
   const { valorDesconto, totalFinal } = desconto
     ? calcDescontoPreview(subtotal, desconto)
     : { valorDesconto: 0, totalFinal: subtotal };
 
-  // Label do desconto aplicado
   const descontoLabel = desconto
     ? desconto.tipo === "percentual"
       ? `${desconto.valor}% off`
       : `R$ ${desconto.valor} off`
     : null;
 
-  // Valor recebido
   const valorRecebido =
     valorRecebidoRaw.trim() === ""
       ? NaN
       : parseFloat(valorRecebidoRaw.replace(",", "."));
 
-  // Troco: calculado em cima do totalFinal (com desconto já aplicado)
   const troco =
     formaPagamento === "dinheiro" &&
     !isNaN(valorRecebido) &&
@@ -134,22 +121,64 @@ export function QuickSale() {
 
   const podeFinalizar = cart.length > 0 && podeFinalizarDinheiro;
 
-  // ─── Ações do carrinho ────────────────────────────────────────────────────
+  // ── Adicionar ao carrinho com promoção automática ─────────────────────────
 
-  const addToCart = useCallback((produto: ProdutoAPI) => {
-    setCart((prev) => {
-      const existing = prev.find((i) => i.produtoId === produto.id);
-      if (existing) {
-        return prev.map((i) =>
-          i.produtoId === produto.id ? { ...i, quantidade: i.quantidade + 1 } : i
+  const addToCart = useCallback(
+    (produto: ProdutoAPI) => {
+      // Buscar melhor promoção ativa para este produto agora
+      const promo = melhorPromocaoPara(produto.id, produto.preco, promocoesAtivas);
+      const precoComPromocao = promo
+        ? aplicarPromocao(produto.preco, promo).precoFinal
+        : produto.preco;
+
+      setCart((prev) => {
+        const existing = prev.find((i) => i.produtoId === produto.id);
+        if (existing) {
+          // Atualiza promoção na item existente (pode ter mudado desde adição)
+          return prev.map((i) =>
+            i.produtoId === produto.id
+              ? {
+                  ...i,
+                  quantidade: i.quantidade + 1,
+                  precoComPromocao,
+                  promocao: promo
+                    ? { id: promo.id, nome: promo.nome, tipo: promo.tipo, valor: promo.valor }
+                    : null,
+                }
+              : i
+          );
+        }
+        return [
+          ...prev,
+          {
+            produtoId: produto.id,
+            nome: produto.nome,
+            preco: produto.preco,
+            quantidade: 1,
+            precoComPromocao,
+            promocao: promo
+              ? { id: promo.id, nome: promo.nome, tipo: promo.tipo, valor: promo.valor }
+              : null,
+          },
+        ];
+      });
+
+      // Notificar se promoção foi aplicada
+      if (promo) {
+        const { valorDesconto: vd } = aplicarPromocao(produto.preco, promo);
+        toast.success(
+          `🔥 ${promo.nome} — -${formatCurrency(vd)} em ${produto.nome}`,
+          { duration: 2000, position: "bottom-center" }
         );
+      } else {
+        toast.success(`+1 ${produto.nome}`, { duration: 1000, position: "bottom-center" });
       }
-      return [...prev, { produtoId: produto.id, nome: produto.nome, preco: produto.preco, quantidade: 1 }];
-    });
 
-    setLastAdded(produto.id);
-    setTimeout(() => setLastAdded((p) => (p === produto.id ? null : p)), 600);
-  }, []);
+      setLastAdded(produto.id);
+      setTimeout(() => setLastAdded((p) => (p === produto.id ? null : p)), 600);
+    },
+    [promocoesAtivas]
+  );
 
   const decreaseQty = useCallback((produtoId: number) => {
     setCart((prev) =>
@@ -170,7 +199,7 @@ export function QuickSale() {
     setFormaPagamento("dinheiro");
   }, []);
 
-  // ─── Leitor de código de barras ───────────────────────────────────────────
+  // ── Leitor de código de barras ────────────────────────────────────────────
 
   useBarcodeScanner({
     enabled: true,
@@ -180,7 +209,6 @@ export function QuickSale() {
         const json = await res.json();
         if (json.data) {
           addToCart(json.data);
-          toast.success(`+1 ${json.data.nome}`, { duration: 1200, position: "bottom-center" });
         } else {
           toast.warning(`Código ${barcode} não cadastrado`);
         }
@@ -190,11 +218,10 @@ export function QuickSale() {
     },
   });
 
-  // ─── Finalizar venda ──────────────────────────────────────────────────────
+  // ── Finalizar venda ───────────────────────────────────────────────────────
 
   const handleFinalizar = async () => {
     if (!podeFinalizar) return;
-
     try {
       const payload = {
         itens: cart.map((i) => ({ produtoId: i.produtoId, quantidade: i.quantidade })),
@@ -203,7 +230,6 @@ export function QuickSale() {
         ...(desconto?.tipo === "valor" ? { descontoValor: parseFloat(desconto.valor) } : {}),
         ...(desconto?.tipo === "percentual" ? { descontoPercentual: parseFloat(desconto.valor) } : {}),
       };
-
       const vendaSalva = await finalizarMutation.mutateAsync(payload);
       setReceiptVenda(vendaSalva);
       setShowReceipt(true);
@@ -214,12 +240,20 @@ export function QuickSale() {
     }
   };
 
+  // ── Helpers para exibição ─────────────────────────────────────────────────
+
+  // Verifica se produto tem promoção ativa agora (para o grid)
+  const getPromocaoProduto = useCallback(
+    (produto: ProdutoAPI) => melhorPromocaoPara(produto.id, produto.preco, promocoesAtivas),
+    [promocoesAtivas]
+  );
+
   // ─── Layout ───────────────────────────────────────────────────────────────
 
   return (
     <div className="h-full flex overflow-hidden">
 
-      {/* ═══ COL 1 — Grid de Produtos ════════════════════════════════════════ */}
+      {/* ═══ COL 1 — Grid de Produtos ═══════════════════════════════════════ */}
       <div className="flex-1 flex flex-col overflow-hidden border-r border-border">
         {/* Busca + filtros */}
         <div className="p-3 border-b border-border space-y-2 shrink-0">
@@ -271,6 +305,10 @@ export function QuickSale() {
               {produtos.map((produto) => {
                 const inCart = cart.find((i) => i.produtoId === produto.id);
                 const wasAdded = lastAdded === produto.id;
+                const promo = getPromocaoProduto(produto);
+                const precoFinal = promo
+                  ? aplicarPromocao(produto.preco, promo).precoFinal
+                  : null;
 
                 return (
                   <button
@@ -281,31 +319,59 @@ export function QuickSale() {
                       "focus:outline-none focus-visible:ring-1 focus-visible:ring-gold/40 active:scale-95",
                       wasAdded
                         ? "bg-success/10 border-success/40"
+                        : promo
+                        ? "bg-orange-500/5 border-orange-500/30 hover:bg-orange-500/10"
                         : inCart
                         ? "bg-gold/8 border-gold/30"
                         : "bg-surface-elevated border-border hover:border-gold/25 hover:bg-surface-hover cursor-pointer"
                     )}
                   >
+                    {/* Flash de adição */}
                     {wasAdded && (
                       <div className="absolute inset-0 flex items-center justify-center bg-success/10 rounded-xl z-10">
                         <span className="text-success text-2xl font-bold">✓</span>
                       </div>
                     )}
+
                     <div className={cn("transition-opacity", wasAdded ? "opacity-0" : "opacity-100")}>
                       <div className="flex items-start justify-between gap-1 mb-1.5">
                         <span className="text-lg leading-none">{getCategoriaEmoji(produto.categoria)}</span>
-                        {inCart && (
-                          <span className="text-[10px] bg-gold text-background font-bold px-1.5 py-0.5 rounded-full leading-none">
-                            {inCart.quantidade}
-                          </span>
-                        )}
+                        <div className="flex items-center gap-1">
+                          {/* Badge promoção ativa */}
+                          {promo && (
+                            <span className="text-[10px] bg-orange-500/15 border border-orange-500/30 text-orange-400 px-1 py-0.5 rounded-full leading-none flex items-center gap-0.5 font-medium">
+                              <Flame className="w-2.5 h-2.5" />
+                              Promo
+                            </span>
+                          )}
+                          {/* Badge quantidade no carrinho */}
+                          {inCart && (
+                            <span className="text-[10px] bg-gold text-background font-bold px-1.5 py-0.5 rounded-full leading-none">
+                              {inCart.quantidade}
+                            </span>
+                          )}
+                        </div>
                       </div>
+
                       <p className="text-text-primary text-xs font-semibold leading-tight line-clamp-2 mb-2 min-h-[2.4em]">
                         {produto.nome}
                       </p>
-                      <p className="text-gold font-bold font-mono text-base leading-none">
-                        {formatCurrency(produto.preco)}
-                      </p>
+
+                      {/* Preço: se tem promoção, mostra original riscado + preço final */}
+                      {promo && precoFinal ? (
+                        <div>
+                          <p className="text-text-muted text-[11px] line-through leading-none mb-0.5">
+                            {formatCurrency(produto.preco)}
+                          </p>
+                          <p className="text-orange-400 font-bold font-mono text-base leading-none">
+                            {formatCurrency(precoFinal)}
+                          </p>
+                        </div>
+                      ) : (
+                        <p className="text-gold font-bold font-mono text-base leading-none">
+                          {formatCurrency(produto.preco)}
+                        </p>
+                      )}
                     </div>
                   </button>
                 );
@@ -318,7 +384,7 @@ export function QuickSale() {
       {/* ═══ COL 2 — Carrinho + Pagamento ════════════════════════════════════ */}
       <div className="w-[300px] shrink-0 flex flex-col overflow-hidden bg-surface">
 
-        {/* Cabeçalho do carrinho */}
+        {/* Cabeçalho */}
         <div className="flex items-center justify-between px-4 py-3 border-b border-border shrink-0">
           <div className="flex items-center gap-2">
             <ShoppingCart className="w-4 h-4 text-gold" />
@@ -333,7 +399,6 @@ export function QuickSale() {
             <button
               onClick={clearCart}
               className="text-text-muted hover:text-danger text-xs flex items-center gap-1 transition-colors"
-              title="Limpar carrinho"
             >
               <RotateCcw className="w-3 h-3" />
               Limpar
@@ -341,7 +406,7 @@ export function QuickSale() {
           )}
         </div>
 
-        {/* Lista de itens */}
+        {/* Itens */}
         <ScrollArea className="flex-1">
           <div className="p-3 space-y-1.5">
             {cart.length === 0 ? (
@@ -354,38 +419,56 @@ export function QuickSale() {
               cart.map((item) => (
                 <div
                   key={item.produtoId}
-                  className="flex items-center gap-2 px-3 py-2.5 bg-surface-elevated border border-border rounded-xl group"
+                  className={cn(
+                    "flex items-start gap-2 px-3 py-2.5 rounded-xl border group",
+                    item.promocao
+                      ? "bg-orange-500/5 border-orange-500/20"
+                      : "bg-surface-elevated border-border"
+                  )}
                 >
                   <div className="flex-1 min-w-0">
                     <p className="text-text-primary text-xs font-medium truncate leading-tight">
                       {item.nome}
                     </p>
-                    <p className="text-text-muted text-[11px]">
-                      {formatCurrency(item.preco)} × {item.quantidade}
-                    </p>
+                    {/* Promoção aplicada */}
+                    {item.promocao && (
+                      <p className="text-orange-400 text-[10px] flex items-center gap-0.5 mt-0.5 leading-tight">
+                        <Flame className="w-2.5 h-2.5 shrink-0" />
+                        {item.promocao.nome}
+                      </p>
+                    )}
+                    {/* Preço: mostra original + final com promoção, ou só o preço */}
+                    {item.promocao && item.precoComPromocao !== item.preco ? (
+                      <div className="flex items-center gap-1.5 mt-0.5">
+                        <p className="text-text-muted text-[11px] line-through">
+                          {formatCurrency(item.preco)}
+                        </p>
+                        <p className="text-orange-400 text-[11px] font-medium">
+                          {formatCurrency(item.precoComPromocao)} × {item.quantidade}
+                        </p>
+                      </div>
+                    ) : (
+                      <p className="text-text-muted text-[11px]">
+                        {formatCurrency(item.preco)} × {item.quantidade}
+                      </p>
+                    )}
                   </div>
-                  <span className="text-gold font-bold text-xs font-mono shrink-0 min-w-[52px] text-right">
-                    {formatCurrency(item.preco * item.quantidade)}
-                  </span>
-                  <div className="flex items-center gap-0.5 shrink-0 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
-                    <Button
-                      variant="ghost"
-                      size="icon-sm"
-                      className="w-6 h-6"
-                      onClick={() => decreaseQty(item.produtoId)}
-                      title="Diminuir"
-                    >
-                      <Minus className="w-3 h-3" />
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="icon-sm"
-                      className="w-6 h-6 text-danger hover:text-danger hover:bg-danger/10"
-                      onClick={() => removeFromCart(item.produtoId)}
-                      title="Remover"
-                    >
-                      <Trash2 className="w-3 h-3" />
-                    </Button>
+
+                  <div className="flex flex-col items-end gap-1 shrink-0">
+                    <span className={cn(
+                      "font-bold text-xs font-mono min-w-[52px] text-right",
+                      item.promocao ? "text-orange-400" : "text-gold"
+                    )}>
+                      {formatCurrency(item.precoComPromocao * item.quantidade)}
+                    </span>
+                    <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
+                      <Button variant="ghost" size="icon-sm" className="w-6 h-6" onClick={() => decreaseQty(item.produtoId)} title="Diminuir">
+                        <Minus className="w-3 h-3" />
+                      </Button>
+                      <Button variant="ghost" size="icon-sm" className="w-6 h-6 text-danger hover:text-danger hover:bg-danger/10" onClick={() => removeFromCart(item.produtoId)} title="Remover">
+                        <Trash2 className="w-3 h-3" />
+                      </Button>
+                    </div>
                   </div>
                 </div>
               ))
@@ -393,40 +476,30 @@ export function QuickSale() {
           </div>
         </ScrollArea>
 
-        {/* ─── Pagamento + Desconto + Finalizar ─── */}
+        {/* Resumo + Pagamento + Finalizar */}
         <div className="border-t border-border shrink-0 p-3 space-y-3">
 
-          {/* ── Resumo de valores ── */}
+          {/* Resumo de valores */}
           <div className="space-y-1 px-1">
-            {/* Subtotal (sempre visível quando há itens) */}
             {cart.length > 0 && (
               <div className="flex items-center justify-between text-sm">
                 <span className="text-text-muted">Subtotal</span>
-                <span className="text-text-secondary font-mono">
-                  {formatCurrency(subtotal)}
-                </span>
+                <span className="text-text-secondary font-mono">{formatCurrency(subtotal)}</span>
               </div>
             )}
-
-            {/* Desconto aplicado */}
             {desconto && valorDesconto > 0 && (
               <div className="flex items-center justify-between text-sm">
                 <div className="flex items-center gap-1.5">
-                  <span className="text-danger">Desconto</span>
+                  <span className="text-danger">Desconto manual</span>
                   <span className="text-danger/60 text-[11px]">({descontoLabel})</span>
                 </div>
                 <span className="text-danger font-mono">-{formatCurrency(valorDesconto)}</span>
               </div>
             )}
-
-            {/* Total final — destaque */}
             <div className="flex items-center justify-between">
               <span className="text-text-secondary text-sm">Total final</span>
               <span
-                className={cn(
-                  "text-2xl font-bold font-mono",
-                  cart.length > 0 ? "gold-text" : "text-text-muted"
-                )}
+                className={cn("text-2xl font-bold font-mono", cart.length > 0 ? "gold-text" : "text-text-muted")}
                 style={{ fontFamily: "'Playfair Display', serif" }}
               >
                 {formatCurrency(totalFinal)}
@@ -434,55 +507,35 @@ export function QuickSale() {
             </div>
           </div>
 
-          {/* ── Botão de desconto ── */}
+          {/* Botão desconto manual */}
           {cart.length > 0 && (
-            <div>
-              {desconto ? (
-                /* Desconto aplicado: mostra badge com opção de editar/remover */
-                <div className="flex items-center justify-between bg-danger/5 border border-danger/20 rounded-lg px-3 py-2">
-                  <div className="flex items-center gap-1.5">
-                    <Tag className="w-3.5 h-3.5 text-danger" />
-                    <span className="text-danger text-xs font-medium">{descontoLabel}</span>
-                  </div>
-                  <div className="flex gap-1">
-                    <button
-                      onClick={() => setShowDiscountModal(true)}
-                      className="text-text-muted hover:text-text-primary text-xs px-1.5 py-0.5 rounded transition-colors"
-                    >
-                      Editar
-                    </button>
-                    <button
-                      onClick={() => setDesconto(null)}
-                      className="text-danger/60 hover:text-danger transition-colors"
-                      title="Remover desconto"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
+            desconto ? (
+              <div className="flex items-center justify-between bg-danger/5 border border-danger/20 rounded-lg px-3 py-2">
+                <div className="flex items-center gap-1.5">
+                  <Tag className="w-3.5 h-3.5 text-danger" />
+                  <span className="text-danger text-xs font-medium">{descontoLabel}</span>
                 </div>
-              ) : (
-                /* Sem desconto: botão para abrir modal */
-                <button
-                  onClick={() => setShowDiscountModal(true)}
-                  className={cn(
-                    "w-full flex items-center justify-center gap-1.5 py-2 rounded-lg border",
-                    "text-xs font-medium text-text-muted",
-                    "border-border hover:border-gold/25 hover:text-gold hover:bg-gold/5",
-                    "transition-all duration-150"
-                  )}
-                >
-                  <Tag className="w-3.5 h-3.5" />
-                  Aplicar desconto
-                </button>
-              )}
-            </div>
+                <div className="flex gap-1">
+                  <button onClick={() => setShowDiscountModal(true)} className="text-text-muted hover:text-text-primary text-xs px-1.5 py-0.5 rounded transition-colors">Editar</button>
+                  <button onClick={() => setDesconto(null)} className="text-danger/60 hover:text-danger transition-colors" title="Remover desconto">
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <button
+                onClick={() => setShowDiscountModal(true)}
+                className="w-full flex items-center justify-center gap-1.5 py-2 rounded-lg border text-xs font-medium text-text-muted border-border hover:border-gold/25 hover:text-gold hover:bg-gold/5 transition-all duration-150"
+              >
+                <Tag className="w-3.5 h-3.5" />
+                Aplicar desconto manual
+              </button>
+            )
           )}
 
-          {/* ── Forma de pagamento ── */}
+          {/* Forma de pagamento */}
           <div>
-            <p className="text-text-muted text-xs mb-1.5 uppercase tracking-wide font-medium">
-              Forma de pagamento
-            </p>
+            <p className="text-text-muted text-xs mb-1.5 uppercase tracking-wide font-medium">Forma de pagamento</p>
             <div className="grid grid-cols-3 gap-1.5">
               {FORMAS.map(({ value, label, icon: Icon }) => (
                 <button
@@ -502,13 +555,11 @@ export function QuickSale() {
             </div>
           </div>
 
-          {/* ── Campo de troco (apenas dinheiro) ── */}
+          {/* Troco */}
           {formaPagamento === "dinheiro" && (
             <div className="space-y-2">
               <div>
-                <label className="text-text-muted text-xs uppercase tracking-wide font-medium mb-1.5 block">
-                  Valor recebido (R$)
-                </label>
+                <label className="text-text-muted text-xs uppercase tracking-wide font-medium mb-1.5 block">Valor recebido (R$)</label>
                 <div className="relative">
                   <Banknote className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-text-muted" />
                   <Input
@@ -516,63 +567,52 @@ export function QuickSale() {
                     inputMode="decimal"
                     min={0}
                     step="0.01"
-                    className={cn(
-                      "pl-9 h-10 font-mono text-base",
-                      valorInsuficiente && "border-danger/50 focus-visible:border-danger/70 focus-visible:ring-danger/20"
-                    )}
+                    className={cn("pl-9 h-10 font-mono text-base", valorInsuficiente && "border-danger/50")}
                     placeholder="0,00"
                     value={valorRecebidoRaw}
                     onChange={(e) => setValorRecebidoRaw(e.target.value)}
                   />
                 </div>
               </div>
-
-              {/* Erro */}
               {valorInsuficiente && (
                 <div className="flex items-center gap-1.5 text-danger text-xs bg-danger/8 border border-danger/20 rounded-lg px-2.5 py-2">
                   <AlertCircle className="w-3.5 h-3.5 shrink-0" />
                   <span>Faltam <strong>{formatCurrency(totalFinal - valorRecebido)}</strong></span>
                 </div>
               )}
-
-              {/* Troco calculado em tempo real */}
               {troco !== null && (
                 <div className="flex items-center justify-between bg-success/8 border border-success/20 rounded-lg px-3 py-2">
                   <span className="text-success text-sm font-medium">Troco</span>
-                  <span className="text-success text-xl font-bold font-mono">
-                    {formatCurrency(troco)}
-                  </span>
+                  <span className="text-success text-xl font-bold font-mono">{formatCurrency(troco)}</span>
                 </div>
               )}
             </div>
           )}
 
-          {/* ── Botão finalizar ── */}
+          {/* Finalizar */}
           <Button
             className="w-full h-12 text-base font-bold gap-2"
             onClick={handleFinalizar}
             disabled={!podeFinalizar || finalizarMutation.isPending}
           >
-            {finalizarMutation.isPending ? (
-              <span className="w-4 h-4 border-2 border-background/30 border-t-background rounded-full animate-spin" />
-            ) : (
-              <CheckCircle className="w-5 h-5" />
-            )}
+            {finalizarMutation.isPending
+              ? <span className="w-4 h-4 border-2 border-background/30 border-t-background rounded-full animate-spin" />
+              : <CheckCircle className="w-5 h-5" />
+            }
             {finalizarMutation.isPending ? "Registrando..." : "Finalizar Venda"}
           </Button>
         </div>
       </div>
 
-      {/* ─── Modais ─── */}
+      {/* Modais */}
       <DiscountModal
         open={showDiscountModal}
         subtotal={subtotal}
         current={desconto}
-        onApply={(d) => setDesconto(d)}
+        onApply={setDesconto}
         onRemove={() => setDesconto(null)}
         onClose={() => setShowDiscountModal(false)}
       />
-
       <ReceiptModal
         open={showReceipt}
         venda={receiptVenda}

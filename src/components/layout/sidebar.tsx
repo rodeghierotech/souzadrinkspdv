@@ -8,12 +8,13 @@ import { toast } from "sonner";
 import { useState } from "react";
 import {
   LayoutGrid,
-  ClipboardList,
   Package,
   LogOut,
   Wine,
   ChevronRight,
   Zap,
+  Tag,
+  History,
 } from "lucide-react";
 
 interface SidebarProps {
@@ -21,10 +22,11 @@ interface SidebarProps {
 }
 
 const navItems = [
-  { href: "/pdv", label: "PDV", icon: LayoutGrid, description: "Caixa", exact: true },
-  { href: "/pdv/rapido", label: "Venda Rápida", icon: Zap, description: "Sem comanda", exact: false },
-  { href: "/historico", label: "Histórico", icon: ClipboardList, description: "Comandas + filtro", exact: false },
-  { href: "/produtos", label: "Produtos", icon: Package, description: "Cadastro", exact: false },
+  { href: "/pdv",        label: "PDV",          icon: LayoutGrid,   description: "Caixa",           exact: true  },
+  { href: "/pdv/rapido", label: "Venda Rápida",  icon: Zap,          description: "Sem comanda",      exact: false },
+  { href: "/historico",  label: "Histórico",     icon: History,      description: "Comandas + filtro",exact: false },
+  { href: "/promocoes",  label: "Promoções",     icon: Tag,          description: "Descontos auto",   exact: false },
+  { href: "/produtos",   label: "Produtos",      icon: Package,      description: "Cadastro",         exact: false },
 ];
 
 export function Sidebar({ user }: SidebarProps) {

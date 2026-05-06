@@ -137,6 +137,36 @@ export const vendaItem = sqliteTable("venda_item", {
   subtotal: real("subtotal").notNull(),
 });
 
+// ─── Promoções ───────────────────────────────────────────────────────────────
+
+export const tiposPromocao = ["valor", "percentual"] as const;
+export type TipoPromocao = (typeof tiposPromocao)[number];
+
+export const promocao = sqliteTable("promocao", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  nome: text("nome").notNull(),
+  tipo: text("tipo", { enum: tiposPromocao }).notNull(),
+  valor: real("valor").notNull(),
+  // Datas como strings ISO "YYYY-MM-DD" — mais seguro no SQLite para comparação
+  dataInicio: text("data_inicio").notNull(),
+  dataFim: text("data_fim").notNull(),
+  // Horários opcionais como "HH:MM" (24h)
+  horaInicio: text("hora_inicio"),
+  horaFim: text("hora_fim"),
+  ativo: integer("ativo", { mode: "boolean" }).notNull().default(true),
+  createdAt: integer("created_at", { mode: "timestamp" }).notNull().default(sql`(unixepoch())`),
+});
+
+export const promocaoProduto = sqliteTable("promocao_produto", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  promocaoId: integer("promocao_id")
+    .notNull()
+    .references(() => promocao.id, { onDelete: "cascade" }),
+  produtoId: integer("produto_id")
+    .notNull()
+    .references(() => produto.id, { onDelete: "cascade" }),
+});
+
 // ─── Types ───────────────────────────────────────────────────────────────────
 
 export type Produto = typeof produto.$inferSelect;
@@ -149,3 +179,6 @@ export type Venda = typeof venda.$inferSelect;
 export type NovaVenda = typeof venda.$inferInsert;
 export type VendaItem = typeof vendaItem.$inferSelect;
 export type NovoVendaItem = typeof vendaItem.$inferInsert;
+export type Promocao = typeof promocao.$inferSelect;
+export type NovaPromocao = typeof promocao.$inferInsert;
+export type PromocaoProduto = typeof promocaoProduto.$inferSelect;

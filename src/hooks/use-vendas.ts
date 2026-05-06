@@ -46,8 +46,13 @@ export interface VendaAPI {
 export interface CartItem {
   produtoId: number;
   nome: string;
+  /** Preço original sem promoção */
   preco: number;
   quantidade: number;
+  /** Preço efetivo aplicado (com promoção, se existir) */
+  precoComPromocao: number;
+  /** Promoção aplicada, se houver */
+  promocao: { id: number; nome: string; tipo: string; valor: number } | null;
 }
 
 // ─── Desconto state type (usado no quick-sale) ────────────────────────────────
@@ -62,6 +67,7 @@ export interface DescontoState {
 // ─── Cálculo client-side (espelho do servidor, para exibição em tempo real) ──
 // Usa a mesma lógica de arredondamento da API para garantir consistência.
 
+// Cálculo de desconto client-side usa precoComPromocao (preço já com promoção)
 export function calcDescontoPreview(
   subtotal: number,
   desconto: DescontoState

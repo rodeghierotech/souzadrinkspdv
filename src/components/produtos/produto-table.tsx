@@ -1,8 +1,6 @@
 "use client";
 
-import { useState } from "react";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -128,7 +126,7 @@ export function ProdutoTable({ produtos, onEdit }: ProdutoTableProps) {
                       <AlertDialogHeader>
                         <AlertDialogTitle>Remover produto?</AlertDialogTitle>
                         <AlertDialogDescription>
-                          O produto <strong className="text-text-primary">"{produto.nome}"</strong> será
+                          O produto <strong className="text-text-primary">&quot;{produto.nome}&quot;</strong> será
                           desativado. Histórico de comandas é preservado.
                         </AlertDialogDescription>
                       </AlertDialogHeader>

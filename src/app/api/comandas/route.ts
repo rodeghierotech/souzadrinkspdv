@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
 import { comanda, comandaItem, produto } from "@/db/schema";
+import type { StatusComanda } from "@/db/schema";
 import { eq, desc, and, gte, lt, SQL } from "drizzle-orm";
 import { z } from "zod";
 import { auth } from "@/lib/auth";
@@ -45,8 +46,9 @@ export async function GET(request: NextRequest) {
     // Montar condições WHERE dinamicamente
     const conditions: SQL[] = [];
 
-    if (status !== "todos") {
-      conditions.push(eq(comanda.status, status as any));
+    const validStatuses = ["aberta", "fechada", "cancelada"] as const;
+    if (status !== "todos" && validStatuses.includes(status as StatusComanda)) {
+      conditions.push(eq(comanda.status, status as StatusComanda));
     }
 
     if (dateStr) {

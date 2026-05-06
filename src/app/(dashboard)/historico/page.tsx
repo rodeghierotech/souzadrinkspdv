@@ -267,7 +267,7 @@ export default function HistoricoPage() {
 
                             {comanda.observacao && (
                               <p className="text-text-muted text-xs italic mt-1 truncate">
-                                "{comanda.observacao}"
+                                &quot;{comanda.observacao}&quot;
                               </p>
                             )}
                           </div>
