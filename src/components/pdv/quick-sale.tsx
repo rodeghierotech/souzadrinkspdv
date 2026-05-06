@@ -1,11 +1,17 @@
 "use client";
 
-import { useState, useCallback, useRef, useEffect } from "react";
+import { useState, useCallback, useRef } from "react";
 import { useProdutos } from "@/hooks/use-produtos";
-import { useFinalizarVenda } from "@/hooks/use-vendas";
-import type { CartItem, VendaAPI } from "@/hooks/use-vendas";
+import {
+  useFinalizarVenda,
+  calcDescontoPreview,
+  type CartItem,
+  type VendaAPI,
+  type DescontoState,
+} from "@/hooks/use-vendas";
 import type { FormaPagamento } from "@/db/schema";
 import { ReceiptModal } from "@/components/pdv/receipt-modal";
+import { DiscountModal } from "@/components/pdv/discount-modal";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -18,7 +24,6 @@ import {
 } from "@/lib/utils";
 import {
   ShoppingCart,
-  Plus,
   Minus,
   Trash2,
   Search,
@@ -29,11 +34,13 @@ import {
   CheckCircle,
   AlertCircle,
   RotateCcw,
+  Tag,
+  X,
 } from "lucide-react";
 import { toast } from "sonner";
 import type { ProdutoAPI } from "@/types";
 
-// ─── Categorias para filtro ───────────────────────────────────────────────────
+// ─── Filtro de categorias ─────────────────────────────────────────────────────
 const CATEGORIAS = [
   { value: "todos", label: "Todos" },
   { value: "cerveja", label: "🍺 Cerveja" },
@@ -49,33 +56,33 @@ const FORMAS: { value: FormaPagamento; label: string; icon: React.ElementType }[
   { value: "pix", label: "Pix", icon: Smartphone },
 ];
 
-// ─── Helpers de cálculo ───────────────────────────────────────────────────────
-
-function calcTotal(cart: CartItem[]): number {
-  // Somar subtotais inteiros (preco * qty) e arredondar para 2 casas
+// ─── Cálculo preciso do subtotal (frontend, apenas para exibição) ─────────────
+function calcSubtotal(cart: CartItem[]): number {
   return Math.round(
     cart.reduce((acc, item) => acc + item.preco * item.quantidade, 0) * 100
   ) / 100;
 }
 
-function calcTroco(valorRecebido: number, total: number): number {
-  // Arredondar para evitar floating-point (ex: 10 - 9.8 = 0.19999...)
-  return Math.round((valorRecebido - total) * 100) / 100;
-}
-
-// ─── Componente principal ─────────────────────────────────────────────────────
+// ─── Componente ───────────────────────────────────────────────────────────────
 export function QuickSale() {
-  // ── Cart state ──
+  // ── Estado do carrinho ──
   const [cart, setCart] = useState<CartItem[]>([]);
+  const [desconto, setDesconto] = useState<DescontoState | null>(null);
+  const [showDiscountModal, setShowDiscountModal] = useState(false);
+
+  // ── Pagamento ──
   const [formaPagamento, setFormaPagamento] = useState<FormaPagamento>("dinheiro");
   const [valorRecebidoRaw, setValorRecebidoRaw] = useState<string>("");
+
+  // ── Feedback visual ──
+  const [lastAdded, setLastAdded] = useState<number | null>(null);
   const [receiptVenda, setReceiptVenda] = useState<VendaAPI | null>(null);
   const [showReceipt, setShowReceipt] = useState(false);
-  const [lastAdded, setLastAdded] = useState<number | null>(null);
 
-  // ── Products ──
+  // ── Produtos ──
   const [search, setSearch] = useState("");
   const [categoria, setCategoria] = useState("todos");
+  const searchRef = useRef<HTMLInputElement>(null);
 
   const { data: produtos = [], isLoading } = useProdutos({
     search: search || undefined,
@@ -83,60 +90,63 @@ export function QuickSale() {
   });
 
   const finalizarMutation = useFinalizarVenda();
-  const searchRef = useRef<HTMLInputElement>(null);
 
-  // ── Derived values ──
-  const total = calcTotal(cart);
+  // ─── Valores derivados ────────────────────────────────────────────────────
+
+  const subtotal = calcSubtotal(cart);
   const totalItens = cart.reduce((a, i) => a + i.quantidade, 0);
 
-  // Valor recebido como número (NaN se vazio/inválido)
+  // Desconto e total final — espelha cálculo do servidor
+  const { valorDesconto, totalFinal } = desconto
+    ? calcDescontoPreview(subtotal, desconto)
+    : { valorDesconto: 0, totalFinal: subtotal };
+
+  // Label do desconto aplicado
+  const descontoLabel = desconto
+    ? desconto.tipo === "percentual"
+      ? `${desconto.valor}% off`
+      : `R$ ${desconto.valor} off`
+    : null;
+
+  // Valor recebido
   const valorRecebido =
     valorRecebidoRaw.trim() === ""
       ? NaN
       : parseFloat(valorRecebidoRaw.replace(",", "."));
 
-  // Troco — calculado em tempo real, preciso
+  // Troco: calculado em cima do totalFinal (com desconto já aplicado)
   const troco =
-    formaPagamento === "dinheiro" && !isNaN(valorRecebido) && valorRecebido >= total
-      ? calcTroco(valorRecebido, total)
+    formaPagamento === "dinheiro" &&
+    !isNaN(valorRecebido) &&
+    valorRecebido >= totalFinal
+      ? Math.round((valorRecebido - totalFinal) * 100) / 100
       : null;
 
-  // Validações
   const valorInsuficiente =
     formaPagamento === "dinheiro" &&
     !isNaN(valorRecebido) &&
-    valorRecebido < total;
+    valorRecebido < totalFinal;
 
   const podeFinalizarDinheiro =
     formaPagamento === "dinheiro"
-      ? !isNaN(valorRecebido) && valorRecebido >= total
+      ? !isNaN(valorRecebido) && valorRecebido >= totalFinal
       : true;
 
   const podeFinalizar = cart.length > 0 && podeFinalizarDinheiro;
 
-  // ── Cart actions ──
+  // ─── Ações do carrinho ────────────────────────────────────────────────────
+
   const addToCart = useCallback((produto: ProdutoAPI) => {
     setCart((prev) => {
       const existing = prev.find((i) => i.produtoId === produto.id);
       if (existing) {
         return prev.map((i) =>
-          i.produtoId === produto.id
-            ? { ...i, quantidade: i.quantidade + 1 }
-            : i
+          i.produtoId === produto.id ? { ...i, quantidade: i.quantidade + 1 } : i
         );
       }
-      return [
-        ...prev,
-        {
-          produtoId: produto.id,
-          nome: produto.nome,
-          preco: produto.preco,
-          quantidade: 1,
-        },
-      ];
+      return [...prev, { produtoId: produto.id, nome: produto.nome, preco: produto.preco, quantidade: 1 }];
     });
 
-    // Flash feedback no produto
     setLastAdded(produto.id);
     setTimeout(() => setLastAdded((p) => (p === produto.id ? null : p)), 600);
   }, []);
@@ -144,9 +154,7 @@ export function QuickSale() {
   const decreaseQty = useCallback((produtoId: number) => {
     setCart((prev) =>
       prev
-        .map((i) =>
-          i.produtoId === produtoId ? { ...i, quantidade: i.quantidade - 1 } : i
-        )
+        .map((i) => i.produtoId === produtoId ? { ...i, quantidade: i.quantidade - 1 } : i)
         .filter((i) => i.quantidade > 0)
     );
   }, []);
@@ -157,11 +165,13 @@ export function QuickSale() {
 
   const clearCart = useCallback(() => {
     setCart([]);
+    setDesconto(null);
     setValorRecebidoRaw("");
     setFormaPagamento("dinheiro");
   }, []);
 
-  // ── Barcode scanner ──
+  // ─── Leitor de código de barras ───────────────────────────────────────────
+
   useBarcodeScanner({
     enabled: true,
     onScan: async (barcode) => {
@@ -180,7 +190,8 @@ export function QuickSale() {
     },
   });
 
-  // ── Finalizar venda ──
+  // ─── Finalizar venda ──────────────────────────────────────────────────────
+
   const handleFinalizar = async () => {
     if (!podeFinalizar) return;
 
@@ -188,9 +199,9 @@ export function QuickSale() {
       const payload = {
         itens: cart.map((i) => ({ produtoId: i.produtoId, quantidade: i.quantidade })),
         formaPagamento,
-        ...(formaPagamento === "dinheiro" && !isNaN(valorRecebido)
-          ? { valorRecebido }
-          : {}),
+        ...(formaPagamento === "dinheiro" && !isNaN(valorRecebido) ? { valorRecebido } : {}),
+        ...(desconto?.tipo === "valor" ? { descontoValor: parseFloat(desconto.valor) } : {}),
+        ...(desconto?.tipo === "percentual" ? { descontoPercentual: parseFloat(desconto.valor) } : {}),
       };
 
       const vendaSalva = await finalizarMutation.mutateAsync(payload);
@@ -203,13 +214,14 @@ export function QuickSale() {
     }
   };
 
-  // ─── Layout: 3 colunas ───────────────────────────────────────────────────
+  // ─── Layout ───────────────────────────────────────────────────────────────
+
   return (
     <div className="h-full flex overflow-hidden">
 
-      {/* ═══ COL 1 — Produtos ═══════════════════════════════════════════════ */}
+      {/* ═══ COL 1 — Grid de Produtos ════════════════════════════════════════ */}
       <div className="flex-1 flex flex-col overflow-hidden border-r border-border">
-        {/* Search + filtros */}
+        {/* Busca + filtros */}
         <div className="p-3 border-b border-border space-y-2 shrink-0">
           <div className="relative">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-text-muted" />
@@ -240,7 +252,7 @@ export function QuickSale() {
           </div>
         </div>
 
-        {/* Grid de produtos */}
+        {/* Grid */}
         <div className="flex-1 overflow-y-auto p-3">
           {isLoading ? (
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
@@ -274,13 +286,11 @@ export function QuickSale() {
                         : "bg-surface-elevated border-border hover:border-gold/25 hover:bg-surface-hover cursor-pointer"
                     )}
                   >
-                    {/* Flash de adição */}
                     {wasAdded && (
                       <div className="absolute inset-0 flex items-center justify-center bg-success/10 rounded-xl z-10">
                         <span className="text-success text-2xl font-bold">✓</span>
                       </div>
                     )}
-
                     <div className={cn("transition-opacity", wasAdded ? "opacity-0" : "opacity-100")}>
                       <div className="flex items-start justify-between gap-1 mb-1.5">
                         <span className="text-lg leading-none">{getCategoriaEmoji(produto.categoria)}</span>
@@ -308,7 +318,7 @@ export function QuickSale() {
       {/* ═══ COL 2 — Carrinho + Pagamento ════════════════════════════════════ */}
       <div className="w-[300px] shrink-0 flex flex-col overflow-hidden bg-surface">
 
-        {/* Cabeçalho carrinho */}
+        {/* Cabeçalho do carrinho */}
         <div className="flex items-center justify-between px-4 py-3 border-b border-border shrink-0">
           <div className="flex items-center gap-2">
             <ShoppingCart className="w-4 h-4 text-gold" />
@@ -383,23 +393,92 @@ export function QuickSale() {
           </div>
         </ScrollArea>
 
-        {/* ─── Pagamento + Finalizar ─── */}
+        {/* ─── Pagamento + Desconto + Finalizar ─── */}
         <div className="border-t border-border shrink-0 p-3 space-y-3">
-          {/* Total */}
-          <div className="flex items-center justify-between px-1">
-            <span className="text-text-secondary text-sm">Total</span>
-            <span
-              className={cn(
-                "text-2xl font-bold font-mono",
-                cart.length > 0 ? "gold-text" : "text-text-muted"
-              )}
-              style={{ fontFamily: "'Playfair Display', serif" }}
-            >
-              {formatCurrency(total)}
-            </span>
+
+          {/* ── Resumo de valores ── */}
+          <div className="space-y-1 px-1">
+            {/* Subtotal (sempre visível quando há itens) */}
+            {cart.length > 0 && (
+              <div className="flex items-center justify-between text-sm">
+                <span className="text-text-muted">Subtotal</span>
+                <span className="text-text-secondary font-mono">
+                  {formatCurrency(subtotal)}
+                </span>
+              </div>
+            )}
+
+            {/* Desconto aplicado */}
+            {desconto && valorDesconto > 0 && (
+              <div className="flex items-center justify-between text-sm">
+                <div className="flex items-center gap-1.5">
+                  <span className="text-danger">Desconto</span>
+                  <span className="text-danger/60 text-[11px]">({descontoLabel})</span>
+                </div>
+                <span className="text-danger font-mono">-{formatCurrency(valorDesconto)}</span>
+              </div>
+            )}
+
+            {/* Total final — destaque */}
+            <div className="flex items-center justify-between">
+              <span className="text-text-secondary text-sm">Total final</span>
+              <span
+                className={cn(
+                  "text-2xl font-bold font-mono",
+                  cart.length > 0 ? "gold-text" : "text-text-muted"
+                )}
+                style={{ fontFamily: "'Playfair Display', serif" }}
+              >
+                {formatCurrency(totalFinal)}
+              </span>
+            </div>
           </div>
 
-          {/* Forma de pagamento */}
+          {/* ── Botão de desconto ── */}
+          {cart.length > 0 && (
+            <div>
+              {desconto ? (
+                /* Desconto aplicado: mostra badge com opção de editar/remover */
+                <div className="flex items-center justify-between bg-danger/5 border border-danger/20 rounded-lg px-3 py-2">
+                  <div className="flex items-center gap-1.5">
+                    <Tag className="w-3.5 h-3.5 text-danger" />
+                    <span className="text-danger text-xs font-medium">{descontoLabel}</span>
+                  </div>
+                  <div className="flex gap-1">
+                    <button
+                      onClick={() => setShowDiscountModal(true)}
+                      className="text-text-muted hover:text-text-primary text-xs px-1.5 py-0.5 rounded transition-colors"
+                    >
+                      Editar
+                    </button>
+                    <button
+                      onClick={() => setDesconto(null)}
+                      className="text-danger/60 hover:text-danger transition-colors"
+                      title="Remover desconto"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                /* Sem desconto: botão para abrir modal */
+                <button
+                  onClick={() => setShowDiscountModal(true)}
+                  className={cn(
+                    "w-full flex items-center justify-center gap-1.5 py-2 rounded-lg border",
+                    "text-xs font-medium text-text-muted",
+                    "border-border hover:border-gold/25 hover:text-gold hover:bg-gold/5",
+                    "transition-all duration-150"
+                  )}
+                >
+                  <Tag className="w-3.5 h-3.5" />
+                  Aplicar desconto
+                </button>
+              )}
+            </div>
+          )}
+
+          {/* ── Forma de pagamento ── */}
           <div>
             <p className="text-text-muted text-xs mb-1.5 uppercase tracking-wide font-medium">
               Forma de pagamento
@@ -408,10 +487,7 @@ export function QuickSale() {
               {FORMAS.map(({ value, label, icon: Icon }) => (
                 <button
                   key={value}
-                  onClick={() => {
-                    setFormaPagamento(value);
-                    setValorRecebidoRaw("");
-                  }}
+                  onClick={() => { setFormaPagamento(value); setValorRecebidoRaw(""); }}
                   className={cn(
                     "flex flex-col items-center gap-1 py-2 rounded-lg border text-xs font-medium transition-all duration-150",
                     formaPagamento === value
@@ -426,7 +502,7 @@ export function QuickSale() {
             </div>
           </div>
 
-          {/* Troco (apenas dinheiro) */}
+          {/* ── Campo de troco (apenas dinheiro) ── */}
           {formaPagamento === "dinheiro" && (
             <div className="space-y-2">
               <div>
@@ -451,14 +527,11 @@ export function QuickSale() {
                 </div>
               </div>
 
-              {/* Erro: valor insuficiente */}
+              {/* Erro */}
               {valorInsuficiente && (
                 <div className="flex items-center gap-1.5 text-danger text-xs bg-danger/8 border border-danger/20 rounded-lg px-2.5 py-2">
                   <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                  <span>
-                    Faltam{" "}
-                    <strong>{formatCurrency(total - valorRecebido)}</strong>
-                  </span>
+                  <span>Faltam <strong>{formatCurrency(totalFinal - valorRecebido)}</strong></span>
                 </div>
               )}
 
@@ -471,17 +544,10 @@ export function QuickSale() {
                   </span>
                 </div>
               )}
-
-              {/* Aguardando valor */}
-              {!isNaN(valorRecebido) === false && cart.length > 0 && (
-                <p className="text-text-muted text-xs text-center">
-                  Informe o valor recebido
-                </p>
-              )}
             </div>
           )}
 
-          {/* Botão finalizar */}
+          {/* ── Botão finalizar ── */}
           <Button
             className="w-full h-12 text-base font-bold gap-2"
             onClick={handleFinalizar}
@@ -497,14 +563,20 @@ export function QuickSale() {
         </div>
       </div>
 
-      {/* Comprovante */}
+      {/* ─── Modais ─── */}
+      <DiscountModal
+        open={showDiscountModal}
+        subtotal={subtotal}
+        current={desconto}
+        onApply={(d) => setDesconto(d)}
+        onRemove={() => setDesconto(null)}
+        onClose={() => setShowDiscountModal(false)}
+      />
+
       <ReceiptModal
         open={showReceipt}
         venda={receiptVenda}
-        onClose={() => {
-          setShowReceipt(false);
-          setReceiptVenda(null);
-        }}
+        onClose={() => { setShowReceipt(false); setReceiptVenda(null); }}
       />
     </div>
   );

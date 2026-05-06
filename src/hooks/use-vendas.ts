@@ -14,6 +14,8 @@ export interface VendaPayload {
   itens: VendaItemPayload[];
   formaPagamento: FormaPagamento;
   valorRecebido?: number;
+  descontoValor?: number;
+  descontoPercentual?: number;
 }
 
 export interface VendaItemAPI {
@@ -28,7 +30,12 @@ export interface VendaItemAPI {
 
 export interface VendaAPI {
   id: number;
+  /** Subtotal bruto: soma dos itens sem desconto */
   total: number;
+  descontoValor: number | null;
+  descontoPercentual: number | null;
+  /** Total que o cliente paga (total - desconto) */
+  totalFinal: number;
   formaPagamento: FormaPagamento;
   valorRecebido: number | null;
   troco: number | null;
@@ -36,13 +43,47 @@ export interface VendaAPI {
   itens: VendaItemAPI[];
 }
 
-// ─── Carrinho local (estado puro, sem banco) ──────────────────────────────────
-
 export interface CartItem {
   produtoId: number;
   nome: string;
   preco: number;
   quantidade: number;
+}
+
+// ─── Desconto state type (usado no quick-sale) ────────────────────────────────
+
+export type TipoDesconto = "valor" | "percentual";
+
+export interface DescontoState {
+  tipo: TipoDesconto;
+  valor: string; // string para controle do input, parseado antes de enviar
+}
+
+// ─── Cálculo client-side (espelho do servidor, para exibição em tempo real) ──
+// Usa a mesma lógica de arredondamento da API para garantir consistência.
+
+export function calcDescontoPreview(
+  subtotal: number,
+  desconto: DescontoState
+): { valorDesconto: number; totalFinal: number } {
+  const base = Math.round(subtotal * 100) / 100;
+  const raw = parseFloat(desconto.valor.replace(",", "."));
+
+  if (isNaN(raw) || raw <= 0) {
+    return { valorDesconto: 0, totalFinal: base };
+  }
+
+  if (desconto.tipo === "percentual") {
+    const pct = Math.min(raw, 100);
+    const valorDesconto = Math.round(base * pct) / 100;
+    const totalFinal = Math.max(0, Math.round((base - valorDesconto) * 100) / 100);
+    return { valorDesconto, totalFinal };
+  }
+
+  // valor fixo
+  const valorDesconto = Math.min(Math.round(raw * 100) / 100, base);
+  const totalFinal = Math.max(0, Math.round((base - valorDesconto) * 100) / 100);
+  return { valorDesconto, totalFinal };
 }
 
 // ─── Hooks ───────────────────────────────────────────────────────────────────

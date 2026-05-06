@@ -42,5 +42,5 @@ Thumbs.db
 *.tsbuildinfo
 next-env.d.ts
 
-# Tauri
+#Tauri
 src-tauri

@@ -110,7 +110,13 @@ export type FormaPagamento = (typeof formasPagamento)[number];
 
 export const venda = sqliteTable("venda", {
   id: integer("id").primaryKey({ autoIncrement: true }),
+  // Subtotal bruto (soma dos itens, sem desconto)
   total: real("total").notNull(),
+  // Desconto — apenas UM dos dois é preenchido por venda
+  descontoValor: real("desconto_valor"),        // desconto fixo em R$
+  descontoPercentual: real("desconto_percentual"), // desconto em %
+  // Total que o cliente efetivamente paga
+  totalFinal: real("total_final").notNull(),
   formaPagamento: text("forma_pagamento", { enum: formasPagamento }).notNull(),
   valorRecebido: real("valor_recebido"),   // preenchido apenas quando dinheiro
   troco: real("troco"),                    // preenchido apenas quando dinheiro

@@ -18,3 +18,16 @@ CREATE TABLE `venda_item` (
   FOREIGN KEY (`venda_id`) REFERENCES `venda`(`id`) ON DELETE cascade,
   FOREIGN KEY (`produto_id`) REFERENCES `produto`(`id`)
 );
+
+--> statement-breakpoint
+-- Adiciona campos de desconto e total_final à tabela venda
+-- SQLite não suporta ADD COLUMN com constraints complexas,
+-- mas suporta ADD COLUMN nullable sem default.
+ALTER TABLE `venda` ADD COLUMN `desconto_valor` real;
+--> statement-breakpoint
+ALTER TABLE `venda` ADD COLUMN `desconto_percentual` real;
+--> statement-breakpoint
+ALTER TABLE `venda` ADD COLUMN `total_final` real;
+--> statement-breakpoint
+-- Retroativamente preenche total_final = total para registros antigos
+UPDATE `venda` SET `total_final` = `total` WHERE `total_final` IS NULL;

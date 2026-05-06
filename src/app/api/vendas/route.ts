@@ -12,6 +12,37 @@ async function checkAuth() {
   return session;
 }
 
+// ─── Cálculo de desconto — fonte única de verdade ────────────────────────────
+// Toda validação e arredondamento acontece aqui, no servidor.
+// O frontend calcula para exibição; o backend recalcula para salvar.
+
+function calcularDesconto(
+  subtotal: number,
+  descontoValor?: number,
+  descontoPercentual?: number
+): { valorDesconto: number; totalFinal: number } {
+  // Arredondar o subtotal base antes de qualquer cálculo
+  const base = Math.round(subtotal * 100) / 100;
+
+  if (descontoPercentual != null && descontoPercentual > 0) {
+    if (descontoPercentual > 100) throw new Error("Percentual de desconto não pode exceder 100%");
+    const valorDesconto = Math.round(base * descontoPercentual) / 100;
+    const totalFinal = Math.round((base - valorDesconto) * 100) / 100;
+    if (totalFinal < 0) throw new Error("Desconto maior que o total");
+    return { valorDesconto, totalFinal };
+  }
+
+  if (descontoValor != null && descontoValor > 0) {
+    const valorDesconto = Math.round(descontoValor * 100) / 100;
+    if (valorDesconto > base) throw new Error("Desconto maior que o total");
+    const totalFinal = Math.round((base - valorDesconto) * 100) / 100;
+    return { valorDesconto, totalFinal };
+  }
+
+  // Sem desconto
+  return { valorDesconto: 0, totalFinal: base };
+}
+
 const itemSchema = z.object({
   produtoId: z.number().int().positive(),
   quantidade: z.number().int().positive(),
@@ -21,6 +52,9 @@ const vendaSchema = z.object({
   itens: z.array(itemSchema).min(1, "Pelo menos 1 item é obrigatório"),
   formaPagamento: z.enum(["dinheiro", "cartao", "pix"]),
   valorRecebido: z.number().positive().optional(),
+  // Desconto: apenas um pode ser fornecido por venda
+  descontoValor: z.number().min(0).optional(),
+  descontoPercentual: z.number().min(0).max(100).optional(),
 });
 
 export async function GET(request: NextRequest) {
@@ -35,7 +69,6 @@ export async function GET(request: NextRequest) {
       .orderBy(desc(venda.createdAt))
       .limit(limit);
 
-    // Fetch items for each venda
     const vendasComItens = await Promise.all(
       vendas.map(async (v) => {
         const itens = await db
@@ -70,9 +103,18 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const { itens, formaPagamento, valorRecebido } = parsed.data;
+    const { itens, formaPagamento, valorRecebido, descontoValor, descontoPercentual } = parsed.data;
 
-    // Buscar produtos e calcular totais
+    // Não permitir os dois tipos de desconto simultaneamente
+    if (descontoValor != null && descontoPercentual != null &&
+        descontoValor > 0 && descontoPercentual > 0) {
+      return NextResponse.json(
+        { error: "Informe apenas um tipo de desconto (valor ou percentual)" },
+        { status: 400 }
+      );
+    }
+
+    // Buscar produtos e calcular subtotal
     const itensComProdutos = await Promise.all(
       itens.map(async (item) => {
         const [prod] = await db
@@ -81,42 +123,59 @@ export async function POST(request: NextRequest) {
           .where(eq(produto.id, item.produtoId))
           .limit(1);
 
-        if (!prod) {
-          throw new Error(`Produto ${item.produtoId} não encontrado`);
-        }
-        if (!prod.ativo) {
-          throw new Error(`Produto "${prod.nome}" está inativo`);
-        }
+        if (!prod) throw new Error(`Produto ${item.produtoId} não encontrado`);
+        if (!prod.ativo) throw new Error(`Produto "${prod.nome}" está inativo`);
 
         return {
           produto: prod,
           quantidade: item.quantidade,
-          subtotal: prod.preco * item.quantidade,
+          subtotal: Math.round(prod.preco * item.quantidade * 100) / 100,
         };
       })
     );
 
-    // Total preciso (somar subtotais individuais, sem float acumulado)
-    const total = itensComProdutos.reduce((acc, i) => acc + i.subtotal, 0);
+    // Subtotal = soma dos itens (arredondada)
+    const subtotal = Math.round(
+      itensComProdutos.reduce((acc, i) => acc + i.subtotal, 0) * 100
+    ) / 100;
 
-    // Calcular troco apenas para pagamento em dinheiro
+    // Calcular desconto e total final (servidor é fonte da verdade)
+    let valorDesconto = 0;
+    let totalFinal = subtotal;
+
+    try {
+      ({ valorDesconto, totalFinal } = calcularDesconto(
+        subtotal,
+        descontoValor,
+        descontoPercentual
+      ));
+    } catch (e) {
+      return NextResponse.json(
+        { error: e instanceof Error ? e.message : "Erro no desconto" },
+        { status: 400 }
+      );
+    }
+
+    // Validar valor recebido contra totalFinal (não subtotal)
     let troco: number | null = null;
     if (formaPagamento === "dinheiro") {
-      if (!valorRecebido || valorRecebido < total) {
+      if (!valorRecebido || valorRecebido < totalFinal) {
         return NextResponse.json(
-          { error: "Valor recebido insuficiente" },
+          { error: "Valor recebido insuficiente para o total final" },
           { status: 400 }
         );
       }
-      // Arredondar troco a 2 casas para evitar floating-point errors (ex: 0.1 + 0.2)
-      troco = Math.round((valorRecebido - total) * 100) / 100;
+      troco = Math.round((valorRecebido - totalFinal) * 100) / 100;
     }
 
-    // Inserir venda
+    // Inserir venda com todos os campos
     const [novaVenda] = await db
       .insert(venda)
       .values({
-        total,
+        total: subtotal,
+        descontoValor: (descontoValor && descontoValor > 0) ? descontoValor : null,
+        descontoPercentual: (descontoPercentual && descontoPercentual > 0) ? descontoPercentual : null,
+        totalFinal,
         formaPagamento,
         valorRecebido: valorRecebido ?? null,
         troco,
