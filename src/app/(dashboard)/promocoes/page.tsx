@@ -20,7 +20,7 @@ import {
 import {
   Tag, Plus, RefreshCw, Pencil, Trash2, Clock,
   Calendar, Package, Percent, DollarSign, Power,
-  Flame, XCircle,
+  Flame, CheckCircle, XCircle,
 } from "lucide-react";
 import { formatCurrency, cn } from "@/lib/utils";
 import { isPromocaoValida } from "@/lib/services/promotion-service";
@@ -235,7 +235,7 @@ export default function PromocoesPage() {
                             <AlertDialogHeader>
                               <AlertDialogTitle>Remover promoção?</AlertDialogTitle>
                               <AlertDialogDescription>
-                                A promoção <strong className="text-text-primary">&quot;{p.nome}&quot;</strong> será removida permanentemente.
+                                A promoção <strong className="text-text-primary">"{p.nome}"</strong> será removida permanentemente.
                               </AlertDialogDescription>
                             </AlertDialogHeader>
                             <AlertDialogFooter>

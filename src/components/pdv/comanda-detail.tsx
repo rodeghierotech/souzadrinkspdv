@@ -261,7 +261,11 @@ export function ComandaDetail({ comanda, onClose, onFechada }: ComandaDetailProp
                 <AlertDialogHeader>
                   <AlertDialogTitle>Cancelar esta comanda?</AlertDialogTitle>
                   <AlertDialogDescription>
-                    A comanda <strong className="text-text-primary">&quot;{comanda.identificador}&quot;</strong> com total de <strong className="text-gold">{formatCurrency(comanda.total)}</strong> será cancelada. Esta ação não pode ser desfeita.
+                    A comanda{" "}
+                    <strong className="text-text-primary">"{comanda.identificador}"</strong>{" "}
+                    com total de{" "}
+                    <strong className="text-gold">{formatCurrency(comanda.total)}</strong>{" "}
+                    será cancelada. Esta ação não pode ser desfeita.
                   </AlertDialogDescription>
                 </AlertDialogHeader>
                 <AlertDialogFooter>

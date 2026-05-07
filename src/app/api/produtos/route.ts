@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
 import { produto } from "@/db/schema";
-import type { Categoria } from "@/db/schema";
 import { eq, like, and, desc, or } from "drizzle-orm";
 import { z } from "zod";
 import { auth } from "@/lib/auth";
@@ -30,6 +29,12 @@ export async function GET(request: NextRequest) {
     const barcode = searchParams.get("barcode");
     const ativo = searchParams.get("ativo") !== "false";
 
+    let query = db
+      .select()
+      .from(produto)
+      .orderBy(desc(produto.createdAt))
+      .$dynamic();
+
     const conditions = [eq(produto.ativo, ativo)];
 
     if (barcode) {
@@ -51,10 +56,7 @@ export async function GET(request: NextRequest) {
     }
 
     if (categoria && categoria !== "todos") {
-      const allowedCategorias = ["cerveja", "copao", "combo", "bebida", "outro"] as const;
-      if (allowedCategorias.includes(categoria as Categoria)) {
-        conditions.push(eq(produto.categoria, categoria as Categoria));
-      }
+      conditions.push(eq(produto.categoria, categoria as any));
     }
 
     const produtos = await db

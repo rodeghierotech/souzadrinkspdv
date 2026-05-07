@@ -29,19 +29,23 @@ export function useComandasAbertas() {
 
 export interface HistoricoParams {
   status?: string;
-  date?: string; // "YYYY-MM-DD" — filtrar por dia
+  date?: string;        // filtro por dia exato "YYYY-MM-DD"
+  dataInicio?: string;  // início do período "YYYY-MM-DD"
+  dataFim?: string;     // fim do período "YYYY-MM-DD"
 }
 
 export function useComandasHistorico(params: HistoricoParams = {}) {
-  const { status = "todos", date } = params;
+  const { status = "todos", date, dataInicio, dataFim } = params;
 
   return useQuery({
-    queryKey: comandaKeys.list({ status, date }),
+    queryKey: comandaKeys.list({ status, date, dataInicio, dataFim }),
     queryFn: async (): Promise<ComandaAPI[]> => {
       const qs = new URLSearchParams();
       qs.set("status", status);
       qs.set("limit", "200");
       if (date) qs.set("date", date);
+      if (dataInicio) qs.set("dataInicio", dataInicio);
+      if (dataFim) qs.set("dataFim", dataFim);
 
       const res = await fetch(`${API}?${qs}`);
       const json = await res.json();

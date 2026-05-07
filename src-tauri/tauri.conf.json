@@ -1,0 +1,32 @@
+{
+  "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
+  "productName": "Santa-Adega-PDV",
+  "version": "0.1.0",
+  "identifier": "com.santaadega.pdv",
+
+  "build": {
+    "devUrl": "http://localhost:3000",
+    "beforeDevCommand": "npm run dev",
+
+    "frontendDist": "../.next",
+    "beforeBuildCommand": "npm run build"
+  },
+
+  "app": {
+    "windows": [
+      {
+        "title": "Santa Adega - PDV",
+        "width": 1200,
+        "height": 800
+      }
+    ]
+  },
+
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "icon": [
+      "public/favicon.png"
+    ]
+  }
+}

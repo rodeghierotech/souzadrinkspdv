@@ -8,6 +8,7 @@ import { toast } from "sonner";
 import { useState } from "react";
 import {
   LayoutGrid,
+  ClipboardList,
   Package,
   LogOut,
   Wine,

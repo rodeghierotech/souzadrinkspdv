@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
 import { comanda, comandaItem, produto } from "@/db/schema";
-import type { StatusComanda } from "@/db/schema";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { auth } from "@/lib/auth";
@@ -61,13 +60,6 @@ export async function GET(
   }
 }
 
-type ComandaUpdateData = {
-  status?: StatusComanda;
-  identificador?: string;
-  observacao?: string | null;
-  fechadaAt?: Date | null;
-};
-
 const updateSchema = z.object({
   status: z.enum(["aberta", "fechada", "cancelada"]).optional(),
   identificador: z.string().min(1).optional(),
@@ -91,7 +83,7 @@ export async function PUT(
       );
     }
 
-    const updateData: ComandaUpdateData = { ...parsed.data };
+    const updateData: Record<string, any> = { ...parsed.data };
 
     if (parsed.data.status === "fechada") {
       updateData.fechadaAt = new Date();

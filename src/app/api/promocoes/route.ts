@@ -1,11 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
 import { promocao, promocaoProduto, produto } from "@/db/schema";
-import { eq } from "drizzle-orm";
+import { eq, and } from "drizzle-orm";
 import { z } from "zod";
 import { auth } from "@/lib/auth";
 import { headers } from "next/headers";
 import { isPromocaoValida } from "@/lib/services/promotion-service";
+import type { PromocaoAtiva } from "@/lib/services/promotion-service";
 
 async function checkAuth() {
   const session = await auth.api.getSession({ headers: await headers() });

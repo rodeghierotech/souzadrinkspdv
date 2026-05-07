@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
 import { comanda, comandaItem, produto } from "@/db/schema";
-import type { StatusComanda } from "@/db/schema";
 import { eq, desc, and, gte, lt, SQL } from "drizzle-orm";
 import { z } from "zod";
 import { auth } from "@/lib/auth";
@@ -24,14 +23,29 @@ async function checkAuth() {
  * SQLite guarda created_at como unix timestamp em seconds.
  */
 function dayToUnixRange(dateStr: string): { start: number; end: number } | null {
-  // Validação simples do formato
   if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return null;
-
   const [year, month, day] = dateStr.split("-").map(Number);
-  // Usar UTC para evitar problemas de fuso — comparação consistente
   const start = Math.floor(Date.UTC(year, month - 1, day) / 1000);
-  const end = start + 86400; // + 24h em segundos
+  const end = start + 86400;
   return { start, end };
+}
+
+/**
+ * Converte "YYYY-MM-DD" para Date UTC início do dia (00:00:00)
+ */
+function dateStrToUTCStart(dateStr: string): Date | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return null;
+  const [y, m, d] = dateStr.split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, d, 0, 0, 0));
+}
+
+/**
+ * Converte "YYYY-MM-DD" para Date UTC fim do dia (23:59:59)
+ */
+function dateStrToUTCEnd(dateStr: string): Date | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return null;
+  const [y, m, d] = dateStr.split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, d, 23, 59, 59));
 }
 
 export async function GET(request: NextRequest) {
@@ -41,26 +55,33 @@ export async function GET(request: NextRequest) {
     const { searchParams } = new URL(request.url);
     const status = searchParams.get("status") || "aberta";
     const limit = Math.min(Number(searchParams.get("limit") || "100"), 200);
-    const dateStr = searchParams.get("date"); // "YYYY-MM-DD" ou null
+    const dateStr = searchParams.get("date");         // dia exato "YYYY-MM-DD"
+    const dataInicio = searchParams.get("dataInicio"); // início do período
+    const dataFim = searchParams.get("dataFim");       // fim do período
 
-    // Montar condições WHERE dinamicamente
     const conditions: SQL[] = [];
 
-    const validStatuses = ["aberta", "fechada", "cancelada"] as const;
-    if (status !== "todos" && validStatuses.includes(status as StatusComanda)) {
-      conditions.push(eq(comanda.status, status as StatusComanda));
+    if (status !== "todos") {
+      conditions.push(eq(comanda.status, status as any));
     }
 
-    if (dateStr) {
+    // Filtro por dia exato (mantém compatibilidade com DateFilter existente)
+    if (dateStr && !dataInicio && !dataFim) {
       const range = dayToUnixRange(dateStr);
       if (range) {
-        // created_at no SQLite é unix timestamp em segundos (drizzle mode: "timestamp")
-        // Drizzle converte Date <-> unix internamente; comparamos com Date objects
-        const startDate = new Date(range.start * 1000);
-        const endDate = new Date(range.end * 1000);
-        conditions.push(gte(comanda.createdAt, startDate));
-        conditions.push(lt(comanda.createdAt, endDate));
+        conditions.push(gte(comanda.createdAt, new Date(range.start * 1000)));
+        conditions.push(lt(comanda.createdAt, new Date(range.end * 1000)));
       }
+    }
+
+    // Filtro por período (dataInicio até dataFim, ambos inclusivos)
+    if (dataInicio) {
+      const d = dateStrToUTCStart(dataInicio);
+      if (d) conditions.push(gte(comanda.createdAt, d));
+    }
+    if (dataFim) {
+      const d = dateStrToUTCEnd(dataFim);
+      if (d) conditions.push(lt(comanda.createdAt, new Date(d.getTime() + 1000)));
     }
 
     const whereClause = conditions.length > 0 ? and(...conditions) : undefined;

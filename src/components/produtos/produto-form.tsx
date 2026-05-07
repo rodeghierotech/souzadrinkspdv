@@ -167,7 +167,7 @@ export function ProdutoForm({
               <Label>Categoria *</Label>
               <Select
                 value={categoria}
-                onValueChange={(v) => setValue("categoria", v as FormValues["categoria"])}
+                onValueChange={(v) => setValue("categoria", v as any)}
               >
                 <SelectTrigger>
                   <SelectValue placeholder="Categoria" />
