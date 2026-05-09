@@ -51,7 +51,7 @@ export function Sidebar({ user }: SidebarProps) {
   };
 
   return (
-    <aside className="w-[220px] bg-surface border-r border-border flex flex-col shrink-0">
+    <aside className="hidden md:flex w-[220px] bg-surface border-r border-border flex-col shrink-0">
       {/* Logo */}
       <div className="p-5 border-b border-border">
         <div className="flex items-center gap-3">

@@ -157,3 +157,40 @@
 .animate-pulse-gold {
   animation: pulse-gold 1.5s ease-in-out;
 }
+
+/* ── Mobile / Touch ────────────────────────────────────────────────────────── */
+
+/* Safe area para iOS (entalhe e indicador home) */
+@supports (padding-bottom: env(safe-area-inset-bottom)) {
+  .pb-safe {
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+}
+
+/* Touch feedback melhorado */
+@media (hover: none) and (pointer: coarse) {
+  /* Remove estados hover em dispositivos touch-only */
+  button:hover:not(:active) {
+    opacity: 1;
+  }
+  /* Aumenta área clicável de ícones pequenos */
+  .touch-target {
+    min-height: 44px;
+    min-width: 44px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+}
+
+/* Evita double-tap zoom no iOS */
+button, a, input, select {
+  touch-action: manipulation;
+}
+
+/* Smooth scroll no mobile */
+@media (max-width: 767px) {
+  * {
+    -webkit-overflow-scrolling: touch;
+  }
+}

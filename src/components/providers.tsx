@@ -25,8 +25,19 @@ export function Providers({ children }: { children: React.ReactNode }) {
   return (
     <QueryClientProvider client={queryClient}>
       {children}
+      {/*
+       * ReactQueryDevtools oculto no mobile via CSS.
+       * O botão flutuante cobre elementos importantes em telas pequenas,
+       * especialmente o bottom nav e botões de ação do PDV.
+       * Em produção nunca é renderizado (NODE_ENV !== "development").
+       */}
       {process.env.NODE_ENV === "development" && (
-        <ReactQueryDevtools initialIsOpen={false} />
+        <div className="hidden md:block">
+          <ReactQueryDevtools
+            initialIsOpen={false}
+            buttonPosition="bottom-right"
+          />
+        </div>
       )}
     </QueryClientProvider>
   );
