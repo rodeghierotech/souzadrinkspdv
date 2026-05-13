@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useRef } from "react";
+import { useState, useRef, useCallback, useMemo, memo } from "react";
 import { useProdutos } from "@/hooks/use-produtos";
 import { useAddItem } from "@/hooks/use-comandas";
 import { useBarcodeScanner } from "@/hooks/use-barcode";
@@ -27,6 +27,67 @@ interface ProdutoGridProps {
   onItemAdded?: () => void;
 }
 
+interface ProdutoCardProps {
+  produto: Produto;
+  isAdding: boolean;
+  wasAdded: boolean;
+  onAdd: (produto: Produto) => void;
+  disabled: boolean;
+}
+
+// ✅ Memoized card component
+const ProdutoCard = memo(function ProdutoCard({
+  produto,
+  isAdding,
+  wasAdded,
+  onAdd,
+  disabled,
+}: ProdutoCardProps) {
+  return (
+    <button
+      onClick={() => onAdd(produto)}
+      disabled={isAdding || disabled}
+      className={cn(
+        "relative p-3 rounded-xl border text-left transition-all duration-150 group overflow-hidden",
+        "active:scale-95 disabled:opacity-60 disabled:cursor-not-allowed",
+        wasAdded
+          ? "bg-success/10 border-success/30 animate-pulse-gold"
+          : "bg-surface-elevated border-border hover:border-gold/30 hover:bg-surface-hover"
+      )}
+    >
+      {wasAdded && (
+        <div className="absolute inset-0 bg-success/5 rounded-xl flex items-center justify-center">
+          <span className="text-success text-xl">✓</span>
+        </div>
+      )}
+
+      <div className={wasAdded ? "opacity-0" : "opacity-100"}>
+        <p className="text-text-primary text-xs font-medium leading-tight line-clamp-2 mb-1.5 group-hover:text-gold transition-colors">
+          {produto.nome}
+        </p>
+        <div className="flex items-center justify-between gap-1">
+          <span className={cn("badge-categoria text-[10px]", getCategoriaColor(produto.categoria))}>
+            {getCategoriaLabel(produto.categoria).split(" ")[0]}
+          </span>
+          <span className="text-gold font-bold font-mono text-sm">
+            {formatCurrency(produto.preco)}
+          </span>
+        </div>
+      </div>
+
+      {isAdding && (
+        <div className="absolute inset-0 flex items-center justify-center">
+          <span className="w-4 h-4 border-2 border-gold/30 border-t-gold rounded-full animate-spin" />
+        </div>
+      )}
+    </button>
+  );
+}, (prev, next) =>
+  prev.produto.id === next.produto.id &&
+  prev.isAdding === next.isAdding &&
+  prev.wasAdded === next.wasAdded
+);
+
 export function ProdutoGrid({ comandaId, onItemAdded }: ProdutoGridProps) {
   const [search, setSearch] = useState("");
   const [categoria, setCategoria] = useState("todos");
@@ -43,7 +104,8 @@ export function ProdutoGrid({ comandaId, onItemAdded }: ProdutoGridProps) {
 
   const addItemMutation = useAddItem();
 
-  const handleAddProduct = async (produto: Produto) => {
+  // ✅ Memoize callback to prevent re-renders in ProdutoCard
+  const handleAddProduct = useCallback(async (produto: Produto) => {
     if (!comandaId) {
       toast.error("Selecione ou crie uma comanda primeiro");
       return;
@@ -66,33 +128,36 @@ export function ProdutoGrid({ comandaId, onItemAdded }: ProdutoGridProps) {
     } finally {
       setAdding(null);
     }
-  };
+  }, [comandaId, addItemMutation, onItemAdded]);
+
+  // ✅ Memoize barcode callback
+  const handleBarcodeScan = useCallback(async (barcode: string) => {
+    if (!comandaId) {
+      toast.error("Selecione uma comanda primeiro");
+      return;
+    }
+
+    try {
+      const res = await fetch(`/api/produtos?barcode=${encodeURIComponent(barcode)}`);
+      const json = await res.json();
+
+      if (json.data) {
+        await handleAddProduct(json.data);
+      } else {
+        // Product not found - open quick register
+        setScannedBarcode(barcode);
+        setShowCadastroRapido(true);
+        toast.info(`Código ${barcode} não encontrado. Cadastre o produto.`);
+      }
+    } catch {
+      toast.error("Erro ao buscar produto pelo código");
+    }
+  }, [comandaId, handleAddProduct]);
 
   // Barcode scanner integration
   useBarcodeScanner({
     enabled: true,
-    onScan: async (barcode) => {
-      if (!comandaId) {
-        toast.error("Selecione uma comanda primeiro");
-        return;
-      }
-
-      try {
-        const res = await fetch(`/api/produtos?barcode=${encodeURIComponent(barcode)}`);
-        const json = await res.json();
-
-        if (json.data) {
-          await handleAddProduct(json.data);
-        } else {
-          // Product not found - open quick register
-          setScannedBarcode(barcode);
-          setShowCadastroRapido(true);
-          toast.info(`Código ${barcode} não encontrado. Cadastre o produto.`);
-        }
-      } catch {
-        toast.error("Erro ao buscar produto pelo código");
-      }
-    },
+    onScan: handleBarcodeScan,
   });
 
   return (
@@ -148,9 +213,7 @@ export function ProdutoGrid({ comandaId, onItemAdded }: ProdutoGridProps) {
               variant="ghost"
               size="sm"
               className="mt-2 text-gold"
-              onClick={() => {
-                setShowCadastroRapido(true);
-              }}
+              onClick={() => setShowCadastroRapido(true)}
             >
               <Plus className="w-3.5 h-3.5" />
               Cadastrar produto
@@ -158,54 +221,16 @@ export function ProdutoGrid({ comandaId, onItemAdded }: ProdutoGridProps) {
           </div>
         ) : (
           <div className="grid grid-cols-2 gap-2">
-            {produtos.map((produto) => {
-              const isAdding = adding === produto.id;
-              const wasAdded = lastAdded === produto.id;
-
-              return (
-                <button
-                  key={produto.id}
-                  onClick={() => handleAddProduct(produto)}
-                  disabled={isAdding || !comandaId}
-                  className={cn(
-                    "relative p-3 rounded-xl border text-left transition-all duration-150 group overflow-hidden",
-                    "active:scale-95 disabled:opacity-60 disabled:cursor-not-allowed",
-                    wasAdded
-                      ? "bg-success/10 border-success/30 animate-pulse-gold"
-                      : "bg-surface-elevated border-border hover:border-gold/30 hover:bg-surface-hover"
-                  )}
-                >
-                  {/* Added feedback overlay */}
-                  {wasAdded && (
-                    <div className="absolute inset-0 bg-success/5 rounded-xl flex items-center justify-center">
-                      <span className="text-success text-xl">✓</span>
-                    </div>
-                  )}
-
-                  <div className={wasAdded ? "opacity-0" : "opacity-100"}>
-                    <p className="text-text-primary text-xs font-medium leading-tight line-clamp-2 mb-1.5 group-hover:text-gold transition-colors">
-                      {produto.nome}
-                    </p>
-                    <div className="flex items-center justify-between gap-1">
-                      <span
-                        className={cn("badge-categoria text-[10px]", getCategoriaColor(produto.categoria))}
-                      >
-                        {getCategoriaLabel(produto.categoria).split(" ")[0]}
-                      </span>
-                      <span className="text-gold font-bold font-mono text-sm">
-                        {formatCurrency(produto.preco)}
-                      </span>
-                    </div>
-                  </div>
-
-                  {isAdding && (
-                    <div className="absolute inset-0 flex items-center justify-center">
-                      <span className="w-4 h-4 border-2 border-gold/30 border-t-gold rounded-full animate-spin" />
-                    </div>
-                  )}
-                </button>
-              );
-            })}
+            {produtos.map((produto) => (
+              <ProdutoCard
+                key={produto.id}
+                produto={produto}
+                isAdding={adding === produto.id}
+                wasAdded={lastAdded === produto.id}
+                onAdd={handleAddProduct}
+                disabled={!comandaId}
+              />
+            ))}
           </div>
         )}
       </div>

@@ -23,6 +23,8 @@ export function useComandasAbertas() {
       if (!res.ok) throw new Error(json.error);
       return json.data;
     },
+    staleTime: 30 * 1000, // 30 segundos
+    gcTime: 60 * 1000, // 1 minuto
     refetchInterval: 30000,
   });
 }
@@ -52,6 +54,9 @@ export function useComandasHistorico(params: HistoricoParams = {}) {
       if (!res.ok) throw new Error(json.error);
       return json.data;
     },
+    staleTime: 60 * 1000, // 1 minuto
+    gcTime: 5 * 60 * 1000, // 5 minutos
+    refetchOnWindowFocus: false,
   });
 }
 
@@ -65,6 +70,8 @@ export function useComanda(id: number | null) {
       return json.data;
     },
     enabled: !!id,
+    staleTime: 30 * 1000, // 30 segundos
+    gcTime: 2 * 60 * 1000, // 2 minutos
   });
 }
 

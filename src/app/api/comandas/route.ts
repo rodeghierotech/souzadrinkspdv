@@ -86,34 +86,35 @@ export async function GET(request: NextRequest) {
 
     const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
 
-    const comandas = await db
-      .select()
+    // ✅ Otimizado: 1 query com JOINs em vez de N+1
+    const rows = await db
+      .select({
+        comanda: comanda,
+        item: comandaItem,
+        produto: produto,
+      })
       .from(comanda)
+      .leftJoin(comandaItem, eq(comandaItem.comandaId, comanda.id))
+      .leftJoin(produto, eq(comandaItem.produtoId, produto.id))
       .where(whereClause)
       .orderBy(desc(comanda.createdAt))
-      .limit(limit);
+      .limit(limit * 10); // fetch mais pra agrupar
 
-    // Buscar itens de cada comanda
-    const comandasComItens = await Promise.all(
-      comandas.map(async (c) => {
-        const itens = await db
-          .select({
-            id: comandaItem.id,
-            comandaId: comandaItem.comandaId,
-            produtoId: comandaItem.produtoId,
-            quantidade: comandaItem.quantidade,
-            precoUnitario: comandaItem.precoUnitario,
-            subtotal: comandaItem.subtotal,
-            createdAt: comandaItem.createdAt,
-            produto: produto,
-          })
-          .from(comandaItem)
-          .innerJoin(produto, eq(comandaItem.produtoId, produto.id))
-          .where(eq(comandaItem.comandaId, c.id));
+    // Reagrupar resultado no servidor
+    const comandasMap = new Map<number, any>();
+    rows.forEach((row) => {
+      if (!comandasMap.has(row.comanda.id)) {
+        comandasMap.set(row.comanda.id, { ...row.comanda, itens: [] });
+      }
+      if (row.item) {
+        comandasMap.get(row.comanda.id)!.itens.push({
+          ...row.item,
+          produto: row.produto,
+        });
+      }
+    });
 
-        return { ...c, itens };
-      })
-    );
+    const comandasComItens = Array.from(comandasMap.values()).slice(0, limit);
 
     return NextResponse.json({ data: comandasComItens });
   } catch (error) {

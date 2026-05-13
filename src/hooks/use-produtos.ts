@@ -28,6 +28,9 @@ export function useProdutos(params?: { search?: string; categoria?: string }) {
       if (!res.ok) throw new Error(json.error);
       return json.data;
     },
+    staleTime: 5 * 60 * 1000, // 5 minutos
+    gcTime: 10 * 60 * 1000, // 10 minutos
+    refetchOnWindowFocus: false,
   });
 }
 
@@ -42,7 +45,8 @@ export function useProdutoByBarcode(barcode: string | null) {
       return json.data;
     },
     enabled: !!barcode,
-    staleTime: 0,
+    staleTime: 60 * 1000, // 1 minuto
+    gcTime: 5 * 60 * 1000, // 5 minutos
   });
 }
 

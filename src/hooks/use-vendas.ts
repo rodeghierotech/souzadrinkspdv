@@ -108,6 +108,9 @@ export function useVendas() {
       if (!res.ok) throw new Error(json.error);
       return json.data;
     },
+    staleTime: 60 * 1000, // 1 minuto
+    gcTime: 5 * 60 * 1000, // 5 minutos
+    refetchOnWindowFocus: false,
   });
 }
 

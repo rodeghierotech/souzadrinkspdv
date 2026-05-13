@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
 import { venda, vendaItem, produto } from "@/db/schema";
 import { eq, desc } from "drizzle-orm";
-import { z } from "zod";
+import { z, ZodError } from "zod";
 import { auth } from "@/lib/auth";
 import { headers } from "next/headers";
 
@@ -63,28 +63,45 @@ export async function GET(request: NextRequest) {
     const { searchParams } = new URL(request.url);
     const limit = Math.min(Number(searchParams.get("limit") || "50"), 100);
 
-    const vendas = await db
-      .select()
-      .from(venda)
-      .orderBy(desc(venda.createdAt))
-      .limit(limit);
-
-    const vendasComItens = await Promise.all(
-      vendas.map(async (v) => {
-        const itens = await db
-          .select()
-          .from(vendaItem)
-          .where(eq(vendaItem.vendaId, v.id));
-        return { ...v, itens };
+    // ✅ Otimizado: 1 query com JOINs em vez de N+1
+    const rows = await db
+      .select({
+        venda: venda,
+        item: vendaItem,
       })
-    );
+      .from(venda)
+      .leftJoin(vendaItem, eq(vendaItem.vendaId, venda.id))
+      .orderBy(desc(venda.createdAt))
+      .limit(limit * 10); // fetch mais pra agrupar
+
+    // Reagrupar resultado no servidor
+    const vendasMap = new Map<number, any>();
+    rows.forEach((row) => {
+      if (!vendasMap.has(row.venda.id)) {
+        vendasMap.set(row.venda.id, { ...row.venda, itens: [] });
+      }
+      if (row.item) {
+        vendasMap.get(row.venda.id)!.itens.push(row.item);
+      }
+    });
+
+    const vendasComItens = Array.from(vendasMap.values()).slice(0, limit);
 
     return NextResponse.json({ data: vendasComItens });
   } catch (error) {
+    if (error instanceof ZodError) {
+      return NextResponse.json(
+        { error: "Validação", details: error.errors },
+        { status: 400 }
+      );
+    }
     if (error instanceof Error && error.message === "Unauthorized") {
       return NextResponse.json({ error: "Não autorizado" }, { status: 401 });
     }
-    console.error("[GET /api/vendas]", error);
+    console.error("[GET /api/vendas]", {
+      message: error instanceof Error ? error.message : String(error),
+      stack: error instanceof Error ? error.stack : undefined,
+    });
     return NextResponse.json({ error: "Erro interno" }, { status: 500 });
   }
 }

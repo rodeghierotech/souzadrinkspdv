@@ -1,4 +1,4 @@
-import { sqliteTable, text, integer, real } from "drizzle-orm/sqlite-core";
+import { sqliteTable, text, integer, real, index } from "drizzle-orm/sqlite-core";
 import { sql } from "drizzle-orm";
 
 // ─── Better Auth Tables ─────────────────────────────────────────────────────
@@ -74,7 +74,10 @@ export const produto = sqliteTable("produto", {
   ativo: integer("ativo", { mode: "boolean" }).notNull().default(true),
   createdAt: integer("created_at", { mode: "timestamp" }).notNull().default(sql`(unixepoch())`),
   updatedAt: integer("updated_at", { mode: "timestamp" }).notNull().default(sql`(unixepoch())`),
-});
+}, (table) => ({
+  idx_barcode: index("idx_produto_barcode").on(table.codigoBarras),
+  idx_ativo: index("idx_produto_ativo").on(table.ativo),
+}));
 
 export const statusComanda = ["aberta", "fechada", "cancelada"] as const;
 export type StatusComanda = (typeof statusComanda)[number];
@@ -87,7 +90,10 @@ export const comanda = sqliteTable("comanda", {
   observacao: text("observacao"),
   createdAt: integer("created_at", { mode: "timestamp" }).notNull().default(sql`(unixepoch())`),
   fechadaAt: integer("fechada_at", { mode: "timestamp" }),
-});
+}, (table) => ({
+  idx_status: index("idx_comanda_status").on(table.status),
+  idx_created: index("idx_comanda_created").on(table.createdAt),
+}));
 
 export const comandaItem = sqliteTable("comanda_item", {
   id: integer("id").primaryKey({ autoIncrement: true }),
@@ -121,7 +127,9 @@ export const venda = sqliteTable("venda", {
   valorRecebido: real("valor_recebido"),   // preenchido apenas quando dinheiro
   troco: real("troco"),                    // preenchido apenas quando dinheiro
   createdAt: integer("created_at", { mode: "timestamp" }).notNull().default(sql`(unixepoch())`),
-});
+}, (table) => ({
+  idx_created: index("idx_venda_created").on(table.createdAt),
+}));
 
 export const vendaItem = sqliteTable("venda_item", {
   id: integer("id").primaryKey({ autoIncrement: true }),
