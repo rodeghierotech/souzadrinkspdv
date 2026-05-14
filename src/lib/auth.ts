@@ -18,6 +18,7 @@ export const auth = betterAuth({
 
   emailAndPassword: {
     enabled: true,
+    disableSignUp: process.env.DEMO_DISABLE_SIGNUP === "true",
     requireEmailVerification: false,
     minPasswordLength: 8,
   },

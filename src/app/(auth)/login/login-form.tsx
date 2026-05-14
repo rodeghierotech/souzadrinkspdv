@@ -8,6 +8,7 @@ import { Eye, EyeOff, Lock, Mail, AlertCircle } from "lucide-react";
 type Mode = "login" | "register";
 interface FormState { name: string; email: string; password: string; }
 const EMPTY: FormState = { name: "", email: "", password: "" };
+const SIGN_UP_DISABLED = process.env.NEXT_PUBLIC_DEMO_DISABLE_SIGNUP === "true";
 
 export function LoginForm() {
   const router = useRouter();
@@ -58,6 +59,7 @@ export function LoginForm() {
         router.refresh();
 
       } else {
+        if (SIGN_UP_DISABLED) { setErrorMsg("Cadastro desativado nesta demo."); return; }
         if (!form.name.trim()) { setErrorMsg("Informe seu nome."); return; }
         if (form.password.length < 8) { setErrorMsg("Senha mínima: 8 caracteres."); return; }
 
@@ -201,6 +203,7 @@ export function LoginForm() {
       </form>
 
       {/* Trocar modo */}
+      {!SIGN_UP_DISABLED && (
       <div className="mt-5 pt-4 border-t border-border text-center">
         <button
           type="button"
@@ -213,6 +216,7 @@ export function LoginForm() {
             : "Já tem conta? Entrar"}
         </button>
       </div>
+      )}
     </div>
   );
 }

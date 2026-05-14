@@ -5,7 +5,7 @@ import * as schema from "./schema";
 import { produto } from "./schema";
 import { migrate } from "drizzle-orm/better-sqlite3/migrator";
 
-const DB_PATH = path.resolve(process.cwd(), "santa-adega.db");
+const DB_PATH = path.resolve(process.cwd(), process.env.DATABASE_URL || "./santa-adega.db");
 const sqlite = new Database(DB_PATH);
 sqlite.pragma("journal_mode = WAL");
 sqlite.pragma("foreign_keys = ON");

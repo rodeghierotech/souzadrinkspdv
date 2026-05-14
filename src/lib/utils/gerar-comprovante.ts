@@ -52,9 +52,9 @@ function fmtData(d: string | Date | null | undefined): string {
 }
 
 const FORMA_LABEL: Record<string, string> = {
-  dinheiro: "💵 Dinheiro",
-  cartao: "💳 Cartão",
-  pix: "📱 Pix",
+  dinheiro: "Dinheiro",
+  cartao: "Cartão",
+  pix: "Pix",
 };
 
 // ─── Gerar HTML do comprovante ────────────────────────────────────────────────
@@ -86,9 +86,9 @@ function buildHTML(dados: DadosComprovante): string {
   <style>
     * { margin: 0; padding: 0; box-sizing: border-box; }
     body {
-      font-family: 'Courier New', Courier, monospace;
+      font-family: 'Arial', bold;
       font-size: 13px;
-      color: #000;
+      color: black;
       background: #fff;
       padding: 16px;
       max-width: 380px;
@@ -188,7 +188,7 @@ function buildHTML(dados: DadosComprovante): string {
 
   <div class="hr-solid"></div>
   <div class="center footer">
-    <div>🍺 Obrigado pela preferência!</div>
+    <div>Obrigado pela preferência!</div>
     <div>Volte sempre — Santa Adega</div>
   </div>
 </body>

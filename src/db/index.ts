@@ -3,7 +3,7 @@ import Database from "better-sqlite3";
 import * as schema from "./schema";
 import path from "path";
 
-const DB_PATH = path.resolve(process.cwd(), "santa-adega.db");
+const DB_PATH = path.resolve(process.cwd(), process.env.DATABASE_URL || "./santa-adega.db");
 
 const sqlite = new Database(DB_PATH);
 

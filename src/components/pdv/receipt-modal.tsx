@@ -4,7 +4,7 @@ import { useRef } from "react";
 import type { VendaAPI } from "@/hooks/use-vendas";
 import { formatCurrency } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Printer, X, Wine, CheckCircle } from "lucide-react";
 
 interface ReceiptModalProps {
@@ -113,6 +113,7 @@ export function ReceiptModal({ open, venda, onClose }: ReceiptModalProps) {
   return (
     <Dialog open={open} onOpenChange={(v) => !v && onClose()}>
       <DialogContent className="max-w-sm p-0 overflow-hidden">
+        <DialogTitle className="sr-only">Comprovante da venda #{venda.id}</DialogTitle>
         {/* Header */}
         <div className="flex items-center justify-between px-5 py-3 border-b border-border bg-gold/5">
           <div className="flex items-center gap-2">

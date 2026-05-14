@@ -5,7 +5,7 @@ export default defineConfig({
   out: "./src/db/migrations",
   dialect: "sqlite",
   dbCredentials: {
-    url: "./santa-adega.db",
+    url: process.env.DATABASE_URL || "./santa-adega.db",
   },
   verbose: true,
   strict: false,
