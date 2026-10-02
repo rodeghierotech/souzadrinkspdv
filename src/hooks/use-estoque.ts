@@ -1,6 +1,6 @@
 "use client";
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import type { ProdutoAPI, TipoMovimentoEstoque, TipoSaldoEstoque } from "@/types";
 
 export type SaldoProduto = ProdutoAPI & { unidadesFechadas: number; volumeAbertoMl: number };
@@ -28,9 +28,15 @@ export function useMovimentosEstoque(filtros: { produtoId?: number; inicio?: str
   if (filtros.fim) query.set("fim", filtros.fim);
   return useQuery({ queryKey: [...keys.movimentos, filtros], queryFn: () => obter<MovimentoAPI[]>(`/api/estoque/movimentos?${query}`) });
 }
-function useOperacao(url: string) {
-  const qc = useQueryClient();
-  return useMutation({ mutationFn: (input: unknown) => enviar(url, input), onSuccess: () => { qc.invalidateQueries({ queryKey: keys.saldos }); qc.invalidateQueries({ queryKey: keys.movimentos }); } });
+async function invalidarCachesEstoque(qc: QueryClient) {
+  await Promise.all([qc.invalidateQueries({ queryKey: keys.saldos }), qc.invalidateQueries({ queryKey: keys.movimentos })]);
 }
-export function useRegistrarEntrada() { return useOperacao("/api/estoque/entradas"); }
+export async function invalidarCachesEntrada(qc: QueryClient) {
+  await Promise.all([qc.invalidateQueries({ queryKey: keys.saldos }), qc.invalidateQueries({ queryKey: keys.movimentos }), qc.invalidateQueries({ queryKey: ["financeiro", "resumo"] })]);
+}
+function useOperacao(url: string, compraPossivel = false) {
+  const qc = useQueryClient();
+  return useMutation({ mutationFn: (input: unknown) => enviar(url, input), onSuccess: () => compraPossivel ? invalidarCachesEntrada(qc) : invalidarCachesEstoque(qc) });
+}
+export function useRegistrarEntrada() { return useOperacao("/api/estoque/entradas", true); }
 export function useRegistrarAjuste() { return useOperacao("/api/estoque/ajustes"); }

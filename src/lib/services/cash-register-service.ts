@@ -69,12 +69,13 @@ export function abrirCaixa(fundoInicialCentavos: number, conexao: DB = db, agora
   });
 }
 
-export function fecharCaixa(valorContadoCentavos: number, observacao?: string, conexao: DB = db, agora = new Date()): CaixaSessao {
+export function fecharCaixa(caixaId: number, valorContadoCentavos: number, observacao?: string, conexao: DB = db, agora = new Date()): CaixaSessao {
+  if (!Number.isSafeInteger(caixaId) || caixaId <= 0) throw new RangeError("ID do caixa inválido.");
   if (!Number.isSafeInteger(valorContadoCentavos) || valorContadoCentavos < 0) throw new RangeError("Valor contado deve ser centavos inteiros não negativos.");
   if (observacao !== undefined && typeof observacao !== "string") throw new Error("Observação de fechamento inválida.");
   return conexao.transaction((tx) => {
-    const [aberto] = tx.select().from(caixaSessao).where(eq(caixaSessao.status, "aberto")).limit(1).all();
-    if (!aberto) throw new ErroCaixaFechado("Não há caixa aberto para fechar.");
+    const [aberto] = tx.select().from(caixaSessao).where(and(eq(caixaSessao.id, caixaId), eq(caixaSessao.status, "aberto"))).limit(1).all();
+    if (!aberto) throw new ErroCaixaFechado("Este caixa não está aberto para fechamento. Atualize a página antes de continuar.");
     const totais = obterTotaisCaixa(aberto, tx);
     const diferencaCentavos = valorContadoCentavos - totais.valorEsperadoDinheiroCentavos;
     if (!Number.isSafeInteger(diferencaCentavos)) throw new RangeError("Diferença do caixa excede centavos inteiros seguros.");

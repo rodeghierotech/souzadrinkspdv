@@ -36,5 +36,5 @@ export function useAbrirCaixa() {
 }
 export function useFecharCaixa() {
   const qc = useQueryClient();
-  return useMutation({ mutationFn: (input: { valorContadoCentavos: number; observacao?: string }) => requisitar<CaixaSessaoAPI>("/api/caixa/fechar", input), onSuccess: () => qc.invalidateQueries({ queryKey: caixaKey }) });
+  return useMutation({ mutationFn: (input: { caixaId: number; valorContadoCentavos: number; observacao?: string }) => requisitar<CaixaSessaoAPI>("/api/caixa/fechar", input), onSettled: () => qc.invalidateQueries({ queryKey: caixaKey }) });
 }

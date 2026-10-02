@@ -19,8 +19,8 @@ function registrarRecebimento(f: ReturnType<typeof createTestDb>, caixaId: numbe
 test("impede segundo caixa na mesma data, inclusive após fechamento", () => {
   const f = createTestDb();
   try {
-    abrirCaixa(1000, f.db, dia);
-    fecharCaixa(1000, undefined, f.db, dia);
+    const aberto = abrirCaixa(1000, f.db, dia);
+    fecharCaixa(aberto.id, 1000, undefined, f.db, dia);
     assert.throws(() => abrirCaixa(0, f.db, dia), /já existe/i);
     assert.equal(f.db.select().from(caixaSessao).all().length, 1);
   } finally { f.close(); }
@@ -41,7 +41,7 @@ test("gate aceita transação síncrona atual e recusa dia fechado", () => {
   try {
     const aberto = abrirCaixa(0, f.db, dia);
     assert.equal(f.db.transaction((tx) => exigirCaixaAberto(tx, dia).id), aberto.id);
-    fecharCaixa(0, undefined, f.db, dia);
+    fecharCaixa(aberto.id, 0, undefined, f.db, dia);
     assert.throws(() => f.db.transaction((tx) => exigirCaixaAberto(tx, dia)), /caixa fechado/i);
   } finally { f.close(); }
 });
@@ -53,7 +53,7 @@ test("fechamento fotografa parcelas confirmadas; dinheiro recebido e troco são 
     registrarRecebimento(f, aberto.id, dia, [{ formaPagamento: "dinheiro", valorCentavos: 800 }, { formaPagamento: "pix", valorCentavos: 300 }], "confirmado", { recebido: 1000, troco: 200 });
     registrarRecebimento(f, aberto.id, dia, [{ formaPagamento: "cartao", valorCentavos: 500 }]);
     registrarRecebimento(f, aberto.id, dia, [{ formaPagamento: "dinheiro", valorCentavos: 900 }], "estornado");
-    const fechamento = fecharCaixa(1700, "Conferido", f.db, dia);
+    const fechamento = fecharCaixa(aberto.id, 1700, "Conferido", f.db, dia);
     assert.equal(fechamento.totalDinheiroCentavos, 800);
     assert.equal(fechamento.totalPixCentavos, 300);
     assert.equal(fechamento.totalCartaoCentavos, 500);
@@ -81,7 +81,7 @@ test("despesa e compra afetam resultado mensal, sem alterar caixa físico; pend�
     assert.equal(resumo.comprasCentavos, 700);
     assert.equal(resumo.resultadoCentavos, 1000);
     assert.equal(resumo.pendenteComandasCentavos, 1200);
-    const fechado = fecharCaixa(3500, undefined, f.db, dia);
+    const fechado = fecharCaixa(aberto.id, 3500, undefined, f.db, dia);
     assert.equal(fechado.valorEsperadoDinheiroCentavos, 3500);
     assert.equal(f.db.select().from(caixaSessao).where(eq(caixaSessao.id, aberto.id)).get()?.diferencaCentavos, 0);
   } finally { f.close(); }
@@ -98,5 +98,41 @@ test("despesas realizadas podem ser criadas, editadas e excluídas com valores s
     assert.equal(obterResumoMensal("2026-10", f.db).despesasCentavos, 450);
     excluirDespesa(criada.id, f.db);
     assert.equal(obterResumoMensal("2026-10", f.db).despesasCentavos, 0);
+  } finally { f.close(); }
+});
+
+test("aba antiga do caixa A não fecha caixa B após a virada do dia", () => {
+  const f = createTestDb();
+  try {
+    const caixaA = abrirCaixa(1000, f.db, dia);
+    fecharCaixa(caixaA.id, 1000, undefined, f.db, dia);
+    const caixaB = abrirCaixa(2000, f.db, diaSeguinte);
+    assert.throws(() => fecharCaixa(caixaA.id, 1000, undefined, f.db, diaSeguinte), /caixa.*aberto|conflito/i);
+    assert.equal(f.db.select().from(caixaSessao).where(eq(caixaSessao.id, caixaB.id)).get()?.status, "aberto");
+  } finally { f.close(); }
+});
+
+test("replay do fechamento não altera outra sessão aberta", () => {
+  const f = createTestDb();
+  try {
+    const caixaA = abrirCaixa(0, f.db, dia);
+    fecharCaixa(caixaA.id, 0, undefined, f.db, dia);
+    const caixaB = abrirCaixa(500, f.db, diaSeguinte);
+    assert.throws(() => fecharCaixa(caixaA.id, 0, undefined, f.db, diaSeguinte), /caixa.*aberto|conflito/i);
+    const sessaoB = f.db.select().from(caixaSessao).where(eq(caixaSessao.id, caixaB.id)).get();
+    assert.equal(sessaoB?.status, "aberto");
+    assert.equal(sessaoB?.valorContadoCentavos, null);
+  } finally { f.close(); }
+});
+
+test("ano e mês rejeitam limites fora do contrato e preservam a fronteira exclusiva de dezembro", () => {
+  const f = createTestDb();
+  try {
+    assert.throws(() => obterResumoMensal("0009-01", f.db), /mês inválido/i);
+    assert.throws(() => obterResumoMensal("9999-12", f.db), /mês inválido/i);
+    assert.throws(() => listarDespesas("9999-01", f.db), /mês inválido/i);
+    f.db.insert(despesa).values({ descricao: "Dezembro", categoria: "Geral", valorCentavos: 100, data: "9998-12-31" }).run();
+    f.db.insert(despesa).values({ descricao: "Janeiro", categoria: "Geral", valorCentavos: 200, data: "9999-01-01" }).run();
+    assert.equal(obterResumoMensal("9998-12", f.db).despesasCentavos, 100);
   } finally { f.close(); }
 });

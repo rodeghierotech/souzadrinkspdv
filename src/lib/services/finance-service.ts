@@ -7,7 +7,8 @@ export type DespesaInput = { descricao: string; categoria: string; valorCentavos
 function validarAnoMes(anoMes: string) {
   if (typeof anoMes !== "string" || !/^\d{4}-(0[1-9]|1[0-2])$/.test(anoMes)) throw new Error("Mês inválido; use AAAA-MM.");
   const [ano, mes] = anoMes.split("-").map(Number);
-  const proximoMes = mes === 12 ? `${ano + 1}-01` : `${ano}-${String(mes + 1).padStart(2, "0")}`;
+  if (ano < 1000 || ano > 9998) throw new Error("Mês inválido; use ano entre 1000 e 9998.");
+  const proximoMes = mes === 12 ? `${String(ano + 1).padStart(4, "0")}-01` : `${anoMes.slice(0, 4)}-${String(mes + 1).padStart(2, "0")}`;
   return { inicio: `${anoMes}-01`, fim: `${proximoMes}-01` };
 }
 
