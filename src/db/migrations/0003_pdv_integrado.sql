@@ -177,11 +177,14 @@ CREATE TABLE `recebimento_parcela` (
 --> statement-breakpoint
 CREATE TABLE `compra_estoque` (
   `id` integer PRIMARY KEY AUTOINCREMENT NOT NULL,
+  `idempotency_key` text NOT NULL,
   `data` text NOT NULL,
   `custo_total_centavos` integer NOT NULL,
   `observacao` text,
   `created_at` integer DEFAULT (unixepoch()) NOT NULL
 );
+--> statement-breakpoint
+CREATE UNIQUE INDEX `compra_estoque_idempotency_key_unique` ON `compra_estoque` (`idempotency_key`);
 --> statement-breakpoint
 CREATE TABLE `compra_estoque_item` (
   `id` integer PRIMARY KEY AUTOINCREMENT NOT NULL,

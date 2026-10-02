@@ -2,6 +2,7 @@ import {
   useQuery,
   useMutation,
   useQueryClient,
+  type QueryClient,
 } from "@tanstack/react-query";
 import type { ProdutoAPI, ProdutoInput } from "@/types";
 
@@ -14,6 +15,13 @@ export const produtoKeys = {
   detail: (id: number) => [...produtoKeys.all, id] as const,
   barcode: (code: string) => [...produtoKeys.all, "barcode", code] as const,
 };
+
+export function invalidarCachesProduto(qc: QueryClient) {
+  return Promise.all([
+    qc.invalidateQueries({ queryKey: produtoKeys.all }),
+    qc.invalidateQueries({ queryKey: ["estoque", "saldos"] }),
+  ]);
+}
 
 export function useProdutos(params?: { search?: string; categoria?: string }) {
   const query = new URLSearchParams();
@@ -64,7 +72,7 @@ export function useCreateProduto() {
       return json.data;
     },
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: produtoKeys.all });
+      return invalidarCachesProduto(qc);
     },
   });
 }
@@ -89,8 +97,9 @@ export function useUpdateProduto() {
       return json.data;
     },
     onSuccess: (_, { id }) => {
-      qc.invalidateQueries({ queryKey: produtoKeys.all });
+      const invalidacao = invalidarCachesProduto(qc);
       qc.invalidateQueries({ queryKey: produtoKeys.detail(id) });
+      return invalidacao;
     },
   });
 }
@@ -104,7 +113,7 @@ export function useDeleteProduto() {
       if (!res.ok) throw new Error(json.error);
     },
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: produtoKeys.all });
+      return invalidarCachesProduto(qc);
     },
   });
 }

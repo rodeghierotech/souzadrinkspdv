@@ -368,6 +368,7 @@ export const recebimentoParcela = sqliteTable("recebimento_parcela", {
 
 export const compraEstoque = sqliteTable("compra_estoque", {
   id: integer("id").primaryKey({ autoIncrement: true }),
+  idempotencyKey: text("idempotency_key").notNull().unique(),
   data: text("data").notNull(),
   custoTotalCentavos: integer("custo_total_centavos").notNull(),
   observacao: text("observacao"),

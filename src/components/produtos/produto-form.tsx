@@ -27,6 +27,7 @@ import type { ProdutoAPI as Produto } from "@/types";
 import { getCategoriaLabel } from "@/lib/utils";
 import { PresentationForm, type ApresentacaoFormValue } from "@/components/estoque/presentation-form";
 import { TechnicalSheetForm } from "@/components/estoque/technical-sheet-form";
+import { apresentacoesEditaveis } from "@/lib/services/catalog-validation";
 
 const schema = z.object({
   nome: z.string().min(2, "Mínimo 2 caracteres"),
@@ -106,7 +107,7 @@ export function ProdutoForm({
           conteudoEmbalagemMl: produto.conteudoEmbalagemMl,
           volumeDoseMl: produto.volumeDoseMl,
         });
-        setApresentacoes((produto.apresentacoes ?? []).map((a) => ({ id: a.id, nome: a.nome, unidade: a.unidade, fatorBase: a.fatorBase, ativo: a.ativo })));
+        setApresentacoes(apresentacoesEditaveis(produto.apresentacoes ?? []).map((a) => ({ id: a.id, nome: a.nome, unidade: a.unidade, fatorBase: a.fatorBase, ativo: true })));
       } else {
         reset({
           nome: "",

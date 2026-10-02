@@ -6,6 +6,7 @@ import { z } from "zod";
 import { auth } from "@/lib/auth";
 import { headers } from "next/headers";
 import { validarCadastroEstoque } from "@/lib/services/catalog-validation";
+import { ErroIntegridadeFicha, validarMudancaTipoEstoque } from "@/lib/services/product-stock-integrity";
 
 const produtoUpdateSchema = z.object({
   nome: z.string().min(2).optional(),
@@ -83,7 +84,7 @@ export async function PUT(
     }
     const existentes = await db.select().from(produtoApresentacao).where(eq(produtoApresentacao.produtoId, produtoId));
     const { apresentacoes, ...campos } = parsed.data;
-    const completas = apresentacoes ?? existentes.map((a) => ({ id: a.id, nome: a.nome, unidade: a.unidade, fatorBase: a.fatorBase, ativo: a.ativo }));
+    const completas = apresentacoes ?? existentes.filter((a) => a.ativo).map((a) => ({ id: a.id, nome: a.nome, unidade: a.unidade, fatorBase: a.fatorBase, ativo: a.ativo }));
     if (apresentacoes?.some((a) => a.id && !existentes.some((e) => e.id === a.id))) {
       return NextResponse.json({ error: "Apresentação não pertence ao produto" }, { status: 400 });
     }
@@ -93,6 +94,7 @@ export async function PUT(
       return NextResponse.json({ error: (error as Error).message }, { status: 400 });
     }
     const updated = db.transaction((tx) => {
+      if (campos.tipoEstoque) validarMudancaTipoEstoque(produtoId, campos.tipoEstoque, tx);
       const [salvo] = tx.update(produto).set({ ...campos, marca: campos.marca === undefined ? undefined : campos.marca?.trim() || null, updatedAt: new Date() }).where(eq(produto.id, produtoId)).returning().all();
       if (apresentacoes) {
         const ids = apresentacoes.flatMap((a) => a.id ? [a.id] : []);
@@ -110,6 +112,7 @@ export async function PUT(
     if (error instanceof Error && error.message === "Unauthorized") {
       return NextResponse.json({ error: "Não autorizado" }, { status: 401 });
     }
+    if (error instanceof ErroIntegridadeFicha) return NextResponse.json({ error: error.message }, { status: 400 });
     return NextResponse.json({ error: "Erro ao atualizar" }, { status: 500 });
   }
 }

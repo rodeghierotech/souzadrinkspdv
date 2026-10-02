@@ -9,7 +9,7 @@ import { registrarCompra } from "@/lib/services/purchase-service";
 const item = z.object({ produtoId: z.number().int().positive(), apresentacaoId: z.number().int().positive(), quantidade: z.number().int().positive() });
 const schema = z.discriminatedUnion("tipo", [
   z.object({ tipo: z.literal("saldo_inicial"), ...item.shape, observacao: z.string().optional() }),
-  z.object({ tipo: z.literal("compra"), data: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), custoTotalCentavos: z.number().int().positive(), observacao: z.string().optional(), itens: z.array(item).min(1) }),
+  z.object({ tipo: z.literal("compra"), idempotencyKey: z.string().trim().min(1), data: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), custoTotalCentavos: z.number().int().positive(), observacao: z.string().optional(), itens: z.array(item).min(1) }),
 ]);
 
 export async function POST(request: NextRequest) {

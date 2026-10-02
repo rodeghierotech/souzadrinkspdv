@@ -1,10 +1,18 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { validarCadastroEstoque, validarFichaTecnica } from "./catalog-validation";
+import { apresentacoesEditaveis, validarCadastroEstoque, validarFichaTecnica } from "./catalog-validation";
 
 test("líquido exige conteúdo da embalagem e dose ativa exige volume configurado", () => {
   assert.throws(() => validarCadastroEstoque({ tipoEstoque: "liquido", conteudoEmbalagemMl: null, volumeDoseMl: null, apresentacoes: [] }), /embalagem/i);
   assert.throws(() => validarCadastroEstoque({ tipoEstoque: "liquido", conteudoEmbalagemMl: 1000, volumeDoseMl: null, apresentacoes: [{ nome: "Dose", unidade: "dose", fatorBase: 50, ativo: true }] }), /dose/i);
+});
+
+test("editor recebe somente apresentações ativas, sem reativar histórico", () => {
+  const selecionadas = apresentacoesEditaveis([
+    { id: 1, nome: "Garrafa", unidade: "unidade", fatorBase: 1, ativo: true },
+    { id: 2, nome: "Dose antiga", unidade: "dose", fatorBase: 40, ativo: false },
+  ]);
+  assert.deepEqual(selecionadas, [{ id: 1, nome: "Garrafa", unidade: "unidade", fatorBase: 1, ativo: true }]);
 });
 
 test("apresentação exige conversão positiva coerente com a unidade", () => {

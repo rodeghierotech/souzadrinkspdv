@@ -426,12 +426,13 @@
       "name": "compra_estoque",
       "columns": {
         "id": { "name": "id", "type": "integer", "primaryKey": true, "notNull": true, "autoincrement": true },
+        "idempotency_key": { "name": "idempotency_key", "type": "text", "primaryKey": false, "notNull": true, "autoincrement": false },
         "data": { "name": "data", "type": "text", "primaryKey": false, "notNull": true, "autoincrement": false },
         "custo_total_centavos": { "name": "custo_total_centavos", "type": "integer", "primaryKey": false, "notNull": true, "autoincrement": false },
         "observacao": { "name": "observacao", "type": "text", "primaryKey": false, "notNull": false, "autoincrement": false },
         "created_at": { "name": "created_at", "type": "integer", "primaryKey": false, "notNull": true, "autoincrement": false, "default": "(unixepoch())" }
       },
-      "indexes": {}, "foreignKeys": {}, "compositePrimaryKeys": {}, "uniqueConstraints": {}, "checkConstraints": {}
+      "indexes": { "compra_estoque_idempotency_key_unique": { "name": "compra_estoque_idempotency_key_unique", "columns": ["idempotency_key"], "isUnique": true } }, "foreignKeys": {}, "compositePrimaryKeys": {}, "uniqueConstraints": {}, "checkConstraints": {}
     },
     "compra_estoque_item": {
       "name": "compra_estoque_item",

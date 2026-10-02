@@ -65,6 +65,14 @@ export function registrarMovimentos(movimentos: MovimentoInput[] | PlanoEstoque,
     if (!["unidades_fechadas", "volume_aberto_ml"].includes(movimento.tipoSaldo)) throw new RangeError("Tipo de saldo inválido.");
   }
   if (!lista.length) return [];
+  const saldos = obterSaldos(lista.map((item) => item.produtoId), tx);
+  for (const item of lista) {
+    const saldo = saldos[item.produtoId];
+    const chave = item.tipoSaldo === "unidades_fechadas" ? "unidadesFechadas" : "volumeAbertoMl";
+    const proximo = saldo[chave] + item.quantidadeBase;
+    if (!Number.isSafeInteger(proximo)) throw new RangeError("Saldo agregado excede o limite de inteiro seguro.");
+    saldo[chave] = proximo;
+  }
   return conexao(tx).insert(movimentoEstoque).values(lista.map((item) => ({
     produtoId: item.produtoId,
     tipoSaldo: item.tipoSaldo,

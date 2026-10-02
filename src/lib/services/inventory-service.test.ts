@@ -67,7 +67,7 @@ test("compra registra itens, custo mensal e movimento vinculado; saldo inicial n
   try {
     f.db.transaction((tx) => {
       registrarEntrada({ produtoId: f.whisky.id, apresentacaoId: f.garrafa.id, quantidade: 2, tipo: "saldo_inicial" }, tx);
-      registrarCompra({ data: "2026-10-02", custoTotalCentavos: 45000, observacao: "Fornecedor", itens: [{ produtoId: f.whisky.id, apresentacaoId: f.garrafa.id, quantidade: 3 }] }, tx);
+      registrarCompra({ idempotencyKey: "compra-1", data: "2026-10-02", custoTotalCentavos: 45000, observacao: "Fornecedor", itens: [{ produtoId: f.whisky.id, apresentacaoId: f.garrafa.id, quantidade: 3 }] }, tx);
     });
     const compras = f.db.select().from(compraEstoque).all();
     const itens = f.db.select().from(compraEstoqueItem).all();
@@ -82,3 +82,53 @@ test("compra registra itens, custo mensal e movimento vinculado; saldo inicial n
     assert.deepEqual((await obterSaldos([f.whisky.id], f.db))[f.whisky.id], { unidadesFechadas: 5, volumeAbertoMl: 0 });
   } finally { f.close(); }
 });
+
+test("lote de movimentos que estoura saldo agregado é rejeitado integralmente", () => {
+  const f = fixture();
+  try {
+    f.db.transaction((tx) => registrarMovimentos([{ produtoId: f.whisky.id, tipoSaldo: "unidades_fechadas", quantidadeBase: Number.MAX_SAFE_INTEGER - 1, tipoMovimento: "saldo_inicial" }], tx));
+    assert.throws(() => f.db.transaction((tx) => registrarMovimentos([
+      { produtoId: f.whisky.id, tipoSaldo: "unidades_fechadas", quantidadeBase: 1, tipoMovimento: "ajuste" },
+      { produtoId: f.whisky.id, tipoSaldo: "unidades_fechadas", quantidadeBase: 1, tipoMovimento: "ajuste" },
+    ], tx)), /inteiro seguro|limite/i);
+    assert.equal(f.db.select().from(movimentoEstoque).all().length, 1);
+  } finally { f.close(); }
+});
+
+test("repetir a compra com a mesma chave retorna a compra sem duplicar estoque", () => {
+  const f = fixture();
+  try {
+    const input = { idempotencyKey: "compra-retry-1", data: "2026-10-02", custoTotalCentavos: 45000, itens: [{ produtoId: f.whisky.id, apresentacaoId: f.garrafa.id, quantidade: 3 }] };
+    const primeira = f.db.transaction((tx) => registrarCompra(input, tx));
+    const segunda = f.db.transaction((tx) => registrarCompra(input, tx));
+    assert.equal(segunda.id, primeira.id);
+    assert.equal(f.db.select().from(compraEstoque).all().length, 1);
+    assert.equal(f.db.select().from(compraEstoqueItem).all().length, 1);
+    assert.equal(f.db.select().from(movimentoEstoque).all().length, 1);
+    assert.equal(obterSaldos([f.whisky.id], f.db)[f.whisky.id].unidadesFechadas, 3);
+  } finally { f.close(); }
+});
+
+test("banco protege unicidade da chave de compra", () => {
+  const f = fixture();
+  try {
+    const compra = { idempotencyKey: "compra-unica", data: "2026-10-02", custoTotalCentavos: 100 };
+    f.db.insert(compraEstoque).values(compra).run();
+    assert.throws(() => f.db.insert(compraEstoque).values(compra).run(), /unique|constraint/i);
+  } finally { f.close(); }
+});
+
+test("compra recusa dia inexistente sem gravar cabeçalho", () => {
+  const f = fixture();
+  try {
+    assert.throws(() => f.db.transaction((tx) => registrarCompra({ idempotencyKey: "compra-data-ruim", data: "2026-02-30", custoTotalCentavos: 100, itens: [{ produtoId: f.whisky.id, apresentacaoId: f.garrafa.id, quantidade: 1 }] }, tx)), /data/i);
+    assert.equal(f.db.select().from(compraEstoque).all().length, 0);
+  } finally { f.close(); }
+});
+
+// Contrato de compilação: compra exige a transação aberta pela rota.
+if (false) {
+  const f = fixture();
+  // @ts-expect-error DB genérico não atende o contrato de registrarCompra
+  registrarCompra({ idempotencyKey: "tipo", data: "2026-10-02", custoTotalCentavos: 100, itens: [] }, f.db);
+}

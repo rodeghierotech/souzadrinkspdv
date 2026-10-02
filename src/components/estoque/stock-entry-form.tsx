@@ -17,17 +17,19 @@ export function StockEntryForm({ produtos }: { produtos: ProdutoAPI[] }) {
   const [custo, setCusto] = useState("");
   const [data, setData] = useState(hojeLocal);
   const [observacao, setObservacao] = useState("");
+  const [compraKey, setCompraKey] = useState(() => crypto.randomUUID());
   const mutation = useRegistrarEntrada();
+  const limpar = () => { setProdutoId(0); setApresentacaoId(0); setQuantidade(1); setCusto(""); setData(hojeLocal()); setObservacao(""); setCompraKey(crypto.randomUUID()); };
   const selecionado = produtos.find((p) => p.id === produtoId);
   const apresentacoes = (selecionado?.apresentacoes ?? []).filter((a) => a.ativo);
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     try {
       const item = { produtoId, apresentacaoId, quantidade };
-      if (tipo === "compra") await mutation.mutateAsync({ tipo, data, custoTotalCentavos: Math.round(Number(custo) * 100), observacao, itens: [item] });
+      if (tipo === "compra") await mutation.mutateAsync({ tipo, idempotencyKey: compraKey, data, custoTotalCentavos: Math.round(Number(custo) * 100), observacao, itens: [item] });
       else await mutation.mutateAsync({ tipo, ...item, observacao });
       toast.success(tipo === "compra" ? "Compra e estoque registrados" : "Saldo inicial registrado");
-      setQuantidade(1); setCusto(""); setObservacao("");
+      setQuantidade(1); setCusto(""); setObservacao(""); setCompraKey(crypto.randomUUID());
     } catch (error) { toast.error(error instanceof Error ? error.message : "Erro na entrada"); }
   };
   return <form onSubmit={submit} className="rounded-xl border border-border bg-surface-elevated p-4 space-y-3">
@@ -41,5 +43,6 @@ export function StockEntryForm({ produtos }: { produtos: ProdutoAPI[] }) {
       <Input aria-label="Observação da entrada" placeholder="Observação opcional" value={observacao} onChange={(e) => setObservacao(e.target.value)} />
     </div>
     <Button type="submit" size="sm" disabled={mutation.isPending || !produtoId || !apresentacaoId}>Registrar {tipo === "compra" ? "compra" : "saldo inicial"}</Button>
+    <Button type="button" variant="outline" size="sm" className="ml-2" disabled={mutation.isPending} onClick={limpar}>Limpar</Button>
   </form>;
 }

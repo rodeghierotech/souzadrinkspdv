@@ -9,6 +9,10 @@ export type ApresentacaoCadastro = {
   ativo: boolean;
 };
 
+export function apresentacoesEditaveis<T extends ApresentacaoCadastro>(apresentacoes: T[]): T[] {
+  return apresentacoes.filter((apresentacao) => apresentacao.ativo);
+}
+
 export function validarCadastroEstoque(input: {
   tipoEstoque: TipoEstoque;
   conteudoEmbalagemMl: number | null;
