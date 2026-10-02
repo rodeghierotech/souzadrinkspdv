@@ -81,6 +81,9 @@ test("retry estável de item não duplica estoque nem débito e remoção estorn
     assert.equal(f.db.select().from(comanda).where(eq(comanda.id, conta.id)).get()!.total, 10);
     const itens = obterItensComanda(conta.id, f.db);
     assert.equal(itens.length, 2); assert.deepEqual(itens.map((item) => item.origem).sort(), ["consumo", "legado"]);
+    assert.equal(itens.find((item) => item.origem === "legado")!.acao?.tipo, "item_legado");
+    const projetado = itens.find((item) => item.origem === "consumo")!;
+    assert.equal(projetado.acao?.tipo, "consumo_inteiro"); assert.ok(projetado.id < 0); assert.equal(projetado.lancamentoId, debito.id);
     removerCobranca(conta.id, debito.id, f.db, agora);
     assert.equal(removerCobranca(conta.id, debito.id, f.db, agora).saldoCentavos, 0);
   } finally { f.close(); }
@@ -112,19 +115,21 @@ test("consumo dividido não permite estornar estoque compartilhado por uma cobra
   } finally { f.close(); }
 });
 
-test("consumo exclusivo multi-item inclui item final zero e reverte todos os movimentos", async () => {
+test("consumo exclusivo multi-item expõe uma única ação, inclui item final zero e reverte todos os movimentos", async () => {
   const f = createTestDb();
   try {
     abrirCaixa(0, f.db, agora);
     const conta = criarClienteEComanda({ nome: "Exclusiva" }, f.db, agora).comanda;
     const p1 = f.db.insert(produto).values({ nome: "Brinde", preco: 0.01, tipoEstoque: "unidade" }).returning().get();
-    const p2 = f.db.insert(produto).values({ nome: "Produto", preco: 9.99, tipoEstoque: "unidade" }).returning().get();
-    for (const p of [p1, p2]) f.db.insert(movimentoEstoque).values({ produtoId: p.id, tipoSaldo: "unidades_fechadas", quantidadeBase: 1, tipoMovimento: "saldo_inicial" }).run();
-    await finalizarConsumo({ idempotencyKey: "multi", descontoCentavos: 999, itens: [{ produtoId: p1.id, quantidade: 1, comandaIntegralId: conta.id }, { produtoId: p2.id, quantidade: 1, comandaIntegralId: conta.id }], parcelas: [] }, f.db, agora);
+    const p2 = f.db.insert(produto).values({ nome: "Produto A", preco: 4.99, tipoEstoque: "unidade" }).returning().get();
+    const p3 = f.db.insert(produto).values({ nome: "Produto B", preco: 5, tipoEstoque: "unidade" }).returning().get();
+    for (const p of [p1, p2, p3]) f.db.insert(movimentoEstoque).values({ produtoId: p.id, tipoSaldo: "unidades_fechadas", quantidadeBase: 1, tipoMovimento: "saldo_inicial" }).run();
+    await finalizarConsumo({ idempotencyKey: "multi", descontoCentavos: 998, itens: [{ produtoId: p1.id, quantidade: 1, comandaIntegralId: conta.id }, { produtoId: p2.id, quantidade: 1, comandaIntegralId: conta.id }, { produtoId: p3.id, quantidade: 1, comandaIntegralId: conta.id }], parcelas: [] }, f.db, agora);
     const debito = f.db.select().from(comandaLancamento).where(eq(comandaLancamento.comandaId, conta.id)).get()!;
-    assert.equal(obterItensComanda(conta.id, f.db).length, 1);
+    const itens = obterItensComanda(conta.id, f.db);
+    assert.equal(itens.length, 2); assert.equal(itens.filter((item) => item.acao?.tipo === "consumo_inteiro").length, 1); assert.ok(itens.every((item) => item.origem === "consumo"));
     removerCobranca(conta.id, debito.id, f.db, agora);
-    assert.equal(f.db.select().from(movimentoEstoque).all().filter((m) => m.tipoMovimento === "estorno").length, 2);
+    assert.equal(f.db.select().from(movimentoEstoque).all().filter((m) => m.tipoMovimento === "estorno").length, 3);
     assert.equal(obterExtratoComanda(conta.id, f.db).saldoCentavos, 0);
   } finally { f.close(); }
 });
@@ -137,7 +142,7 @@ test("rateios repetidos do mesmo item para a mesma comanda formam uma linha e es
     const p = f.db.insert(produto).values({ nome: "Produto", preco: 10, tipoEstoque: "sem_controle" }).returning().get();
     await finalizarConsumo({ idempotencyKey: "duas-partes", itens: [{ produtoId: p.id, quantidade: 1, rateios: [{ destino: "comanda", comandaId: conta.id, valorCentavos: 400 }, { destino: "comanda", comandaId: conta.id, valorCentavos: 600 }] }], parcelas: [] }, f.db, agora);
     const itens = obterItensComanda(conta.id, f.db);
-    assert.equal(itens.length, 1); assert.equal(itens[0].subtotal, 10);
+    assert.equal(itens.length, 1); assert.equal(itens[0].subtotal, 10); assert.equal(itens[0].acao?.tipo, "consumo_inteiro");
     removerCobranca(conta.id, itens[0].lancamentoId!, f.db, agora);
     assert.equal(obterExtratoComanda(conta.id, f.db).saldoCentavos, 0);
   } finally { f.close(); }

@@ -87,6 +87,10 @@ export interface ComandaItemAPI {
   origem?: "legado" | "consumo";
   lancamentoId?: number | null;
   consumoId?: number | null;
+  acao?:
+    | { tipo: "item_legado"; itemId: number }
+    | { tipo: "consumo_inteiro"; consumoId: number; lancamentoId: number }
+    | null;
 }
 
 export interface ComandaAPI {

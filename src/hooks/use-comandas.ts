@@ -3,11 +3,11 @@ import {
   useMutation,
   useQueryClient,
 } from "@tanstack/react-query";
-import { useRef } from "react";
+import { useEffect, useRef } from "react";
 import type { ClienteAPI, ComandaAPI } from "@/types";
 import type { ConfirmacaoEstoque } from "@/lib/domain/inventory";
 import type { FormaPagamento } from "@/db/schema";
-import { concluirTentativaItemComanda, ErroItemComandaApi, prepararTentativaItemComanda, type TentativaItemComanda } from "@/lib/command-item-request";
+import { concluirTentativaItemComanda, ErroItemComandaApi, prepararTentativaItemComanda, type TentativasItemComanda } from "@/lib/command-item-request";
 
 const API = "/api/comandas";
 
@@ -139,7 +139,8 @@ export function useUpdateComanda() {
 
 export function useAddItem() {
   const qc = useQueryClient();
-  const tentativaRef = useRef<TentativaItemComanda | null>(null);
+  const tentativasRef = useRef<TentativasItemComanda>(new Map());
+  useEffect(() => () => tentativasRef.current.clear(), []);
   return useMutation({
     mutationFn: async ({
       comandaId,
@@ -156,8 +157,7 @@ export function useAddItem() {
       idempotencyKey?: string;
       confirmacoes?: ConfirmacaoEstoque[];
     }) => {
-      const tentativa = prepararTentativaItemComanda({ comandaId, produtoId, apresentacaoId, quantidade, confirmacoes, idempotencyKey }, tentativaRef.current);
-      tentativaRef.current = tentativa;
+      const tentativa = prepararTentativaItemComanda({ comandaId, produtoId, apresentacaoId, quantidade, confirmacoes, idempotencyKey }, tentativasRef.current);
       const res = await fetch(`${API}/${comandaId}/items`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -165,7 +165,7 @@ export function useAddItem() {
       });
       const json = await res.json();
       if (!res.ok) throw new ErroItemComandaApi(json, res.status);
-      tentativaRef.current = concluirTentativaItemComanda(tentativaRef.current, tentativa.idempotencyKey);
+      concluirTentativaItemComanda(tentativasRef.current, tentativa);
       return json.data;
     },
     onSuccess: (_, { comandaId }) => {
@@ -213,7 +213,8 @@ export function useRemoveItem() {
       lancamentoId?: number | null;
       removeAll?: boolean;
     }) => {
-      const qs = lancamentoId ? `lancamentoId=${lancamentoId}` : `itemId=${itemId}&removeAll=${removeAll}`;
+      if (lancamentoId && !removeAll) throw new Error("Snapshot de consumo só permite remoção integral explícita.");
+      const qs = lancamentoId ? `lancamentoId=${lancamentoId}&removeAll=true` : `itemId=${itemId}&removeAll=${removeAll}`;
       const url = `${API}/${comandaId}/items?${qs}`;
       const res = await fetch(url, { method: "DELETE" });
       const json = await res.json();

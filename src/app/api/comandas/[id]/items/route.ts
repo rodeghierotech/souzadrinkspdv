@@ -73,6 +73,7 @@ export async function DELETE(
     const removeAll = searchParams.get("removeAll") === "true";
 
     if (lancamentoId) {
+      if (!removeAll) return NextResponse.json({ code: "REMOCAO_INTEGRAL_OBRIGATORIA", error: "Snapshot de consumo só pode ser removido por inteiro." }, { status: 400 });
       const extrato = removerCobranca(Number(id), Number(lancamentoId));
       return NextResponse.json({ data: { extrato, total: extrato.saldoCentavos / 100 } });
     }

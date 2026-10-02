@@ -49,6 +49,7 @@ export function ComandaDetail({ comanda, onClose, onFechada }: ComandaDetailProp
   // ── Handlers ──────────────────────────────────────────────────────────────
 
   const handleIncrease = async (item: ComandaItemAPI) => {
+    if (item.acao?.tipo !== "item_legado") return;
     setItemLoading(item.id, true);
     try {
       await addItemMutation.mutateAsync({
@@ -65,12 +66,12 @@ export function ComandaDetail({ comanda, onClose, onFechada }: ComandaDetailProp
   };
 
   const handleDecrease = async (item: ComandaItemAPI) => {
+    if (item.acao?.tipo !== "item_legado") return;
     setItemLoading(item.id, true);
     try {
       await removeItemMutation.mutateAsync({
         comandaId: comanda.id,
-        itemId: item.origem === "consumo" ? undefined : item.id,
-        lancamentoId: item.lancamentoId,
+        itemId: item.acao.itemId,
         removeAll: false,
       });
     } catch {
@@ -81,15 +82,16 @@ export function ComandaDetail({ comanda, onClose, onFechada }: ComandaDetailProp
   };
 
   const handleRemoveAll = async (item: ComandaItemAPI, nome: string) => {
+    if (!item.acao) return;
     setItemLoading(item.id, true);
     try {
       await removeItemMutation.mutateAsync({
         comandaId: comanda.id,
-        itemId: item.origem === "consumo" ? undefined : item.id,
-        lancamentoId: item.lancamentoId,
+        itemId: item.acao.tipo === "item_legado" ? item.acao.itemId : undefined,
+        lancamentoId: item.acao.tipo === "consumo_inteiro" ? item.acao.lancamentoId : undefined,
         removeAll: true,
       });
-      toast.success(`"${nome}" removido`);
+      toast.success(item.acao.tipo === "consumo_inteiro" ? "Consumo completo removido" : `"${nome}" removido`);
     } catch {
       toast.error("Erro ao remover");
     } finally {
@@ -203,8 +205,8 @@ export function ComandaDetail({ comanda, onClose, onFechada }: ComandaDetailProp
                     {formatCurrency(item.subtotal)}
                   </span>
 
-                  {/* Controle de quantidade — sempre visível */}
-                  {isAberta && (
+                  {/* Linha legada é editável; snapshot novo só remove o consumo inteiro. */}
+                  {isAberta && item.acao?.tipo === "item_legado" && (
                     <div className="flex items-center gap-1.5 shrink-0">
                       <QuantityControl
                         quantity={item.quantidade}
@@ -227,6 +229,20 @@ export function ComandaDetail({ comanda, onClose, onFechada }: ComandaDetailProp
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
                     </div>
+                  )}
+                  {isAberta && item.acao?.tipo === "consumo_inteiro" && (
+                    <button
+                      onClick={() => handleRemoveAll(item, item.produto.nome)}
+                      disabled={isLoading}
+                      title="Remover todo o consumo"
+                      className="shrink-0 h-8 px-2.5 flex items-center gap-1.5 rounded-lg border border-danger/20 text-danger text-xs hover:bg-danger/8 active:scale-95 transition-all disabled:opacity-40"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      Remover consumo
+                    </button>
+                  )}
+                  {isAberta && item.origem === "consumo" && !item.acao && (
+                    <span className="shrink-0 text-[10px] text-text-muted border border-border rounded-md px-2 py-1">Mesmo consumo</span>
                   )}
                 </div>
               );

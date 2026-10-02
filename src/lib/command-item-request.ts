@@ -8,20 +8,39 @@ export type RascunhoItemComanda = {
   confirmacoes?: ConfirmacaoEstoque[];
   idempotencyKey?: string;
 };
-export type TentativaItemComanda = { assinatura: string; idempotencyKey: string };
+export type TentativaItemComanda = { assinatura: string; idempotencyKey: string; atualizadaEm: number };
+export type TentativasItemComanda = Map<string, TentativaItemComanda>;
+
+export function assinaturaItemComanda(rascunho: RascunhoItemComanda) {
+  return JSON.stringify({ comandaId: rascunho.comandaId, produtoId: rascunho.produtoId, apresentacaoId: rascunho.apresentacaoId ?? null, quantidade: rascunho.quantidade });
+}
+
+export function limparTentativasItemComanda(tentativas: TentativasItemComanda, agora = Date.now(), ttlMs = 30 * 60_000, maximo = 50) {
+  for (const [assinatura, tentativa] of tentativas) if (agora - tentativa.atualizadaEm > ttlMs) tentativas.delete(assinatura);
+  if (tentativas.size > maximo) {
+    const excedentes = [...tentativas.values()].sort((a, b) => a.atualizadaEm - b.atualizadaEm).slice(0, tentativas.size - maximo);
+    for (const tentativa of excedentes) tentativas.delete(tentativa.assinatura);
+  }
+}
 
 export function prepararTentativaItemComanda(
   rascunho: RascunhoItemComanda,
-  anterior: TentativaItemComanda | null,
-  gerarChave: () => string = () => crypto.randomUUID()
+  tentativas: TentativasItemComanda,
+  gerarChave: () => string = () => crypto.randomUUID(),
+  agora = Date.now()
 ): TentativaItemComanda {
-  const assinatura = JSON.stringify({ comandaId: rascunho.comandaId, produtoId: rascunho.produtoId, apresentacaoId: rascunho.apresentacaoId ?? null, quantidade: rascunho.quantidade });
-  if (anterior?.assinatura === assinatura) return anterior;
-  return { assinatura, idempotencyKey: rascunho.idempotencyKey || gerarChave() };
+  limparTentativasItemComanda(tentativas, agora);
+  const assinatura = assinaturaItemComanda(rascunho);
+  const anterior = tentativas.get(assinatura);
+  if (anterior) { anterior.atualizadaEm = agora; return anterior; }
+  const tentativa = { assinatura, idempotencyKey: rascunho.idempotencyKey || gerarChave(), atualizadaEm: agora };
+  tentativas.set(assinatura, tentativa);
+  limparTentativasItemComanda(tentativas, agora);
+  return tentativa;
 }
 
-export function concluirTentativaItemComanda(atual: TentativaItemComanda | null, idempotencyKey: string) {
-  return atual?.idempotencyKey === idempotencyKey ? null : atual;
+export function concluirTentativaItemComanda(tentativas: TentativasItemComanda, concluida: TentativaItemComanda) {
+  if (tentativas.get(concluida.assinatura)?.idempotencyKey === concluida.idempotencyKey) tentativas.delete(concluida.assinatura);
 }
 
 export class ErroItemComandaApi extends Error {

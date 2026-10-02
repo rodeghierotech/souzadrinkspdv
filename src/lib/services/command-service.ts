@@ -71,7 +71,7 @@ export function obterItensComanda(comandaId: number, conexao: Conexao = db) {
   const database = cx(conexao);
   const legados = database.select({ item: comandaItem, produto }).from(comandaItem)
     .innerJoin(produto, eq(produto.id, comandaItem.produtoId)).where(eq(comandaItem.comandaId, comandaId)).all()
-    .map(({ item, produto: cadastro }) => ({ ...item, apresentacaoId: null, produto: cadastro, origem: "legado" as const, lancamentoId: null, consumoId: null }));
+    .map(({ item, produto: cadastro }) => ({ ...item, apresentacaoId: null, produto: cadastro, origem: "legado" as const, lancamentoId: null, consumoId: null, acao: { tipo: "item_legado" as const, itemId: item.id } }));
   const linhasNovas = database.select({ parte: rateio, item: consumoItem, produto }).from(rateio)
     .innerJoin(consumoItem, eq(consumoItem.id, rateio.consumoItemId))
     .innerJoin(produto, eq(produto.id, consumoItem.produtoId))
@@ -82,12 +82,18 @@ export function obterItensComanda(comandaId: number, conexao: Conexao = db) {
     const anterior = agrupados.get(linha.item.id);
     agrupados.set(linha.item.id, { ...linha, subtotalCentavos: somarSeguro(anterior?.subtotalCentavos ?? 0, linha.parte.valorCentavos) });
   }
-  const novos = [...agrupados.values()].map(({ parte, item, produto: cadastro, subtotalCentavos }) => ({
-    id: -item.id, comandaId, produtoId: item.produtoId, apresentacaoId: item.apresentacaoId, quantidade: item.quantidade,
-    precoUnitario: item.precoUnitarioCentavos / 100, subtotal: subtotalCentavos / 100,
-    createdAt: item.createdAt, produto: { ...cadastro, nome: item.nomeProduto, preco: item.precoUnitarioCentavos / 100 }, origem: "consumo" as const,
-    lancamentoId: parte.comandaLancamentoId!, consumoId: item.consumoId,
-  }));
+  const consumosComAcao = new Set<number>();
+  const novos = [...agrupados.values()].map(({ parte, item, produto: cadastro, subtotalCentavos }) => {
+    const principal = !consumosComAcao.has(item.consumoId);
+    consumosComAcao.add(item.consumoId);
+    return {
+      id: -item.id, comandaId, produtoId: item.produtoId, apresentacaoId: item.apresentacaoId, quantidade: item.quantidade,
+      precoUnitario: item.precoUnitarioCentavos / 100, subtotal: subtotalCentavos / 100,
+      createdAt: item.createdAt, produto: { ...cadastro, nome: item.nomeProduto, preco: item.precoUnitarioCentavos / 100 }, origem: "consumo" as const,
+      lancamentoId: parte.comandaLancamentoId!, consumoId: item.consumoId,
+      acao: principal ? { tipo: "consumo_inteiro" as const, consumoId: item.consumoId, lancamentoId: parte.comandaLancamentoId! } : null,
+    };
+  });
   return [...legados, ...novos].sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
 }
 
