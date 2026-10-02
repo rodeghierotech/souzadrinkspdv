@@ -155,7 +155,7 @@ export const venda = sqliteTable("venda", {
   descontoValor: real("desconto_valor"),        // desconto fixo em R$
   descontoPercentual: real("desconto_percentual"), // desconto em %
   // Total que o cliente efetivamente paga
-  totalFinal: real("total_final").notNull(),
+  totalFinal: real("total_final"),
   formaPagamento: text("forma_pagamento", { enum: formasPagamento }).notNull(),
   valorRecebido: real("valor_recebido"),   // preenchido apenas quando dinheiro
   troco: real("troco"),                    // preenchido apenas quando dinheiro

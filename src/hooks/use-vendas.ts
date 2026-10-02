@@ -35,7 +35,7 @@ export interface VendaAPI {
   descontoValor: number | null;
   descontoPercentual: number | null;
   /** Total que o cliente paga (total - desconto) */
-  totalFinal: number;
+  totalFinal: number | null;
   formaPagamento: FormaPagamento;
   valorRecebido: number | null;
   troco: number | null;
