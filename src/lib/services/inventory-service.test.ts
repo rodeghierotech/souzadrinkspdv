@@ -102,10 +102,51 @@ test("repetir a compra com a mesma chave retorna a compra sem duplicar estoque",
     const primeira = f.db.transaction((tx) => registrarCompra(input, tx));
     const segunda = f.db.transaction((tx) => registrarCompra(input, tx));
     assert.equal(segunda.id, primeira.id);
+    assert.equal(segunda.requestFingerprint, primeira.requestFingerprint);
+    assert.ok(primeira.requestFingerprint);
     assert.equal(f.db.select().from(compraEstoque).all().length, 1);
     assert.equal(f.db.select().from(compraEstoqueItem).all().length, 1);
     assert.equal(f.db.select().from(movimentoEstoque).all().length, 1);
     assert.equal(obterSaldos([f.whisky.id], f.db)[f.whisky.id].unidadesFechadas, 3);
+  } finally { f.close(); }
+});
+
+test("chave existente não encobre data, custo ou item inválido", () => {
+  const f = fixture();
+  try {
+    const input = { idempotencyKey: "compra-validada", data: "2026-10-02", custoTotalCentavos: 45000, itens: [{ produtoId: f.whisky.id, apresentacaoId: f.garrafa.id, quantidade: 3 }] };
+    f.db.transaction((tx) => registrarCompra(input, tx));
+    assert.throws(() => f.db.transaction((tx) => registrarCompra({ ...input, data: "2026-02-30" }, tx)), /data/i);
+    assert.throws(() => f.db.transaction((tx) => registrarCompra({ ...input, custoTotalCentavos: 0 }, tx)), /custo/i);
+    assert.throws(() => f.db.transaction((tx) => registrarCompra({ ...input, itens: [{ ...input.itens[0], quantidade: 0 }] }, tx)), /quantidade|item/i);
+    assert.equal(f.db.select().from(compraEstoque).all().length, 1);
+  } finally { f.close(); }
+});
+
+test("mesma chave com payload diferente gera conflito e não altera a compra", () => {
+  const f = fixture();
+  try {
+    const input = { idempotencyKey: "compra-conflito", data: "2026-10-02", custoTotalCentavos: 45000, observacao: "Fornecedor A", itens: [{ produtoId: f.whisky.id, apresentacaoId: f.garrafa.id, quantidade: 3 }] };
+    f.db.transaction((tx) => registrarCompra(input, tx));
+    assert.throws(() => f.db.transaction((tx) => registrarCompra({ ...input, observacao: "Fornecedor B" }, tx)), (error: unknown) => error instanceof Error && error.message.includes("IDEMPOTENCY_CONFLICT"));
+    assert.equal(f.db.select().from(compraEstoque).all().length, 1);
+    assert.equal(f.db.select().from(compraEstoqueItem).all().length, 1);
+    assert.equal(f.db.select().from(movimentoEstoque).all().length, 1);
+  } finally { f.close(); }
+});
+
+test("fingerprint normaliza observação e ordem dos itens no replay", () => {
+  const f = fixture();
+  try {
+    const [cerveja] = f.db.insert(produto).values({ nome: "Cerveja", preco: 8, tipoEstoque: "unidade" }).returning().all();
+    const [unidade] = f.db.insert(produtoApresentacao).values({ produtoId: cerveja.id, nome: "Unidade", unidade: "unidade", tipoSaldo: "unidades_fechadas", fatorBase: 1 }).returning().all();
+    const itens = [{ produtoId: f.whisky.id, apresentacaoId: f.garrafa.id, quantidade: 2 }, { produtoId: cerveja.id, apresentacaoId: unidade.id, quantidade: 5 }];
+    const input = { idempotencyKey: "compra-canonica", data: "2026-10-02", custoTotalCentavos: 50000, observacao: " Fornecedor ", itens };
+    const primeira = f.db.transaction((tx) => registrarCompra(input, tx));
+    const segunda = f.db.transaction((tx) => registrarCompra({ ...input, observacao: "Fornecedor", itens: [...itens].reverse() }, tx));
+    assert.equal(segunda.id, primeira.id);
+    assert.equal(f.db.select().from(compraEstoque).all().length, 1);
+    assert.equal(f.db.select().from(movimentoEstoque).all().length, 2);
   } finally { f.close(); }
 });
 

@@ -29,6 +29,13 @@
       "when": 1790899200000,
       "tag": "0003_pdv_integrado",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "6",
+      "when": 1790899201000,
+      "tag": "0004_compra_idempotency",
+      "breakpoints": true
     }
   ]
 }

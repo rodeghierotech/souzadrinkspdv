@@ -1,0 +1,476 @@
+{
+  "version": "6",
+  "dialect": "sqlite",
+  "id": "0004_compra_idempotency",
+  "prevId": "0003_pdv_integrado",
+  "tables": {
+    "user": {
+      "name": "user",
+      "columns": {
+        "id": { "name": "id", "type": "text", "primaryKey": true, "notNull": true, "autoincrement": false },
+        "name": { "name": "name", "type": "text", "primaryKey": false, "notNull": true, "autoincrement": false },
+        "email": { "name": "email", "type": "text", "primaryKey": false, "notNull": true, "autoincrement": false },
+        "email_verified": { "name": "email_verified", "type": "integer", "primaryKey": false, "notNull": true, "autoincrement": false, "default": false },
+        "image": { "name": "image", "type": "text", "primaryKey": false, "notNull": false, "autoincrement": false },
+        "created_at": { "name": "created_at", "type": "integer", "primaryKey": false, "notNull": true, "autoincrement": false, "default": "(unixepoch())" },
+        "updated_at": { "name": "updated_at", "type": "integer", "primaryKey": false, "notNull": true, "autoincrement": false, "default": "(unixepoch())" }
+      },
+      "indexes": { "user_email_unique": { "name": "user_email_unique", "columns": ["email"], "isUnique": true } },
+      "foreignKeys": {}, "compositePrimaryKeys": {}, "uniqueConstraints": {}, "checkConstraints": {}
+    },
+    "session": {
+      "name": "session",
+      "columns": {
+        "id": { "name": "id", "type": "text", "primaryKey": true, "notNull": true, "autoincrement": false },
+        "expires_at": { "name": "expires_at", "type": "integer", "primaryKey": false, "notNull": true, "autoincrement": false },
+        "token": { "name": "token", "type": "text", "primaryKey": false, "notNull": true, "autoincrement": false },
+        "created_at": { "name": "created_at", "type": "integer", "primaryKey": false, "notNull": true, "autoincrement": false, "default": "(unixepoch())" },
+        "updated_at": { "name": "updated_at", "type": "integer", "primaryKey": false, "notNull": true, "autoincrement": false, "default": "(unixepoch())" },
+        "ip_address": { "name": "ip_address", "type": "text", "primaryKey": false, "notNull": false, "autoincrement": false },
+        "user_agent": { "name": "user_agent", "type": "text", "primaryKey": false, "notNull": false, "autoincrement": false },
+        "user_id": { "name": "user_id", "type": "text", "primaryKey": false, "notNull": true, "autoincrement": false }
+      },
+      "indexes": { "session_token_unique": { "name": "session_token_unique", "columns": ["token"], "isUnique": true } },
+      "foreignKeys": { "session_user_id_user_id_fk": { "name": "session_user_id_user_id_fk", "tableFrom": "session", "tableTo": "user", "columnsFrom": ["user_id"], "columnsTo": ["id"], "onDelete": "cascade", "onUpdate": "no action" } },
+      "compositePrimaryKeys": {}, "uniqueConstraints": {}, "checkConstraints": {}
+    },
+    "account": {
+      "name": "account",
+      "columns": {
+        "id": { "name": "id", "type": "text", "primaryKey": true, "notNull": true, "autoincrement": false },
+        "account_id": { "name": "account_id", "type": "text", "primaryKey": false, "notNull": true, "autoincrement": false },
+        "provider_id": { "name": "provider_id", "type": "text", "primaryKey": false, "notNull": true, "autoincrement": false },
+        "user_id": { "name": "user_id", "type": "text", "primaryKey": false, "notNull": true, "autoincrement": false },
+        "access_token": { "name": "access_token", "type": "text", "primaryKey": false, "notNull": false, "autoincrement": false },
+        "refresh_token": { "name": "refresh_token", "type": "text", "primaryKey": false, "notNull": false, "autoincrement": false },
+        "id_token": { "name": "id_token", "type": "text", "primaryKey": false, "notNull": false, "autoincrement": false },
+        "access_token_expires_at": { "name": "access_token_expires_at", "type": "integer", "primaryKey": false, "notNull": false, "autoincrement": false },
+        "refresh_token_expires_at": { "name": "refresh_token_expires_at", "type": "integer", "primaryKey": false, "notNull": false, "autoincrement": false },
+        "scope": { "name": "scope", "type": "text", "primaryKey": false, "notNull": false, "autoincrement": false },
+        "password": { "name": "password", "type": "text", "primaryKey": false, "notNull": false, "autoincrement": false },
+        "created_at": { "name": "created_at", "type": "integer", "primaryKey": false, "notNull": true, "autoincrement": false, "default": "(unixepoch())" },
+        "updated_at": { "name": "updated_at", "type": "integer", "primaryKey": false, "notNull": true, "autoincrement": false, "default": "(unixepoch())" }
+      },
+      "indexes": {},
+      "foreignKeys": { "account_user_id_user_id_fk": { "name": "account_user_id_user_id_fk", "tableFrom": "account", "tableTo": "user", "columnsFrom": ["user_id"], "columnsTo": ["id"], "onDelete": "cascade", "onUpdate": "no action" } },
+      "compositePrimaryKeys": {}, "uniqueConstraints": {}, "checkConstraints": {}
+    },
+    "verification": {
+      "name": "verification",
+      "columns": {
+        "id": { "name": "id", "type": "text", "primaryKey": true, "notNull": true, "autoincrement": false },
+        "identifier": { "name": "identifier", "type": "text", "primaryKey": false, "notNull": true, "autoincrement": false },
+        "value": { "name": "value", "type": "text", "primaryKey": false, "notNull": true, "autoincrement": false },
+        "expires_at": { "name": "expires_at", "type": "integer", "primaryKey": false, "notNull": true, "autoincrement": false },
+        "created_at": { "name": "created_at", "type": "integer", "primaryKey": false, "notNull": false, "autoincrement": false, "default": "(unixepoch())" },
+        "updated_at": { "name": "updated_at", "type": "integer", "primaryKey": false, "notNull": false, "autoincrement": false, "default": "(unixepoch())" }
+      },
+      "indexes": {}, "foreignKeys": {}, "compositePrimaryKeys": {}, "uniqueConstraints": {}, "checkConstraints": {}
+    },
+    "produto": {
+      "name": "produto",
+      "columns": {
+        "id": { "name": "id", "type": "integer", "primaryKey": true, "notNull": true, "autoincrement": true },
+        "nome": { "name": "nome", "type": "text", "primaryKey": false, "notNull": true, "autoincrement": false },
+        "preco": { "name": "preco", "type": "real", "primaryKey": false, "notNull": true, "autoincrement": false },
+        "codigo_barras": { "name": "codigo_barras", "type": "text", "primaryKey": false, "notNull": false, "autoincrement": false },
+        "categoria": { "name": "categoria", "type": "text", "primaryKey": false, "notNull": true, "autoincrement": false, "default": "'outro'" },
+        "marca": { "name": "marca", "type": "text", "primaryKey": false, "notNull": false, "autoincrement": false },
+        "tipo_estoque": { "name": "tipo_estoque", "type": "text", "primaryKey": false, "notNull": true, "autoincrement": false, "default": "'sem_controle'" },
+        "conteudo_embalagem_ml": { "name": "conteudo_embalagem_ml", "type": "integer", "primaryKey": false, "notNull": false, "autoincrement": false },
+        "volume_dose_ml": { "name": "volume_dose_ml", "type": "integer", "primaryKey": false, "notNull": false, "autoincrement": false },
+        "ativo": { "name": "ativo", "type": "integer", "primaryKey": false, "notNull": true, "autoincrement": false, "default": true },
+        "created_at": { "name": "created_at", "type": "integer", "primaryKey": false, "notNull": true, "autoincrement": false, "default": "(unixepoch())" },
+        "updated_at": { "name": "updated_at", "type": "integer", "primaryKey": false, "notNull": true, "autoincrement": false, "default": "(unixepoch())" }
+      },
+      "indexes": {
+        "produto_codigo_barras_unique": { "name": "produto_codigo_barras_unique", "columns": ["codigo_barras"], "isUnique": true },
+        "idx_produto_barcode": { "name": "idx_produto_barcode", "columns": ["codigo_barras"], "isUnique": false },
+        "idx_produto_ativo": { "name": "idx_produto_ativo", "columns": ["ativo"], "isUnique": false }
+      },
+      "foreignKeys": {}, "compositePrimaryKeys": {}, "uniqueConstraints": {}, "checkConstraints": {}
+    },
+    "cliente": {
+      "name": "cliente",
+      "columns": {
+        "id": { "name": "id", "type": "integer", "primaryKey": true, "notNull": true, "autoincrement": true },
+        "nome": { "name": "nome", "type": "text", "primaryKey": false, "notNull": true, "autoincrement": false },
+        "telefone": { "name": "telefone", "type": "text", "primaryKey": false, "notNull": false, "autoincrement": false },
+        "ativo": { "name": "ativo", "type": "integer", "primaryKey": false, "notNull": true, "autoincrement": false, "default": true },
+        "created_at": { "name": "created_at", "type": "integer", "primaryKey": false, "notNull": true, "autoincrement": false, "default": "(unixepoch())" },
+        "updated_at": { "name": "updated_at", "type": "integer", "primaryKey": false, "notNull": true, "autoincrement": false, "default": "(unixepoch())" }
+      },
+      "indexes": {}, "foreignKeys": {}, "compositePrimaryKeys": {}, "uniqueConstraints": {}, "checkConstraints": {}
+    },
+    "comanda": {
+      "name": "comanda",
+      "columns": {
+        "id": { "name": "id", "type": "integer", "primaryKey": true, "notNull": true, "autoincrement": true },
+        "identificador": { "name": "identificador", "type": "text", "primaryKey": false, "notNull": true, "autoincrement": false },
+        "cliente_id": { "name": "cliente_id", "type": "integer", "primaryKey": false, "notNull": false, "autoincrement": false },
+        "status": { "name": "status", "type": "text", "primaryKey": false, "notNull": true, "autoincrement": false, "default": "'aberta'" },
+        "total": { "name": "total", "type": "real", "primaryKey": false, "notNull": true, "autoincrement": false, "default": 0 },
+        "observacao": { "name": "observacao", "type": "text", "primaryKey": false, "notNull": false, "autoincrement": false },
+        "created_at": { "name": "created_at", "type": "integer", "primaryKey": false, "notNull": true, "autoincrement": false, "default": "(unixepoch())" },
+        "fechada_at": { "name": "fechada_at", "type": "integer", "primaryKey": false, "notNull": false, "autoincrement": false }
+      },
+      "indexes": {
+        "idx_comanda_status": { "name": "idx_comanda_status", "columns": ["status"], "isUnique": false },
+        "idx_comanda_created": { "name": "idx_comanda_created", "columns": ["created_at"], "isUnique": false }
+      },
+      "foreignKeys": { "comanda_cliente_id_cliente_id_fk": { "name": "comanda_cliente_id_cliente_id_fk", "tableFrom": "comanda", "tableTo": "cliente", "columnsFrom": ["cliente_id"], "columnsTo": ["id"], "onDelete": "no action", "onUpdate": "no action" } },
+      "compositePrimaryKeys": {}, "uniqueConstraints": {}, "checkConstraints": {}
+    },
+    "comanda_item": {
+      "name": "comanda_item",
+      "columns": {
+        "id": { "name": "id", "type": "integer", "primaryKey": true, "notNull": true, "autoincrement": true },
+        "comanda_id": { "name": "comanda_id", "type": "integer", "primaryKey": false, "notNull": true, "autoincrement": false },
+        "produto_id": { "name": "produto_id", "type": "integer", "primaryKey": false, "notNull": true, "autoincrement": false },
+        "quantidade": { "name": "quantidade", "type": "integer", "primaryKey": false, "notNull": true, "autoincrement": false, "default": 1 },
+        "preco_unitario": { "name": "preco_unitario", "type": "real", "primaryKey": false, "notNull": true, "autoincrement": false },
+        "subtotal": { "name": "subtotal", "type": "real", "primaryKey": false, "notNull": true, "autoincrement": false },
+        "created_at": { "name": "created_at", "type": "integer", "primaryKey": false, "notNull": true, "autoincrement": false, "default": "(unixepoch())" }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "comanda_item_comanda_id_comanda_id_fk": { "name": "comanda_item_comanda_id_comanda_id_fk", "tableFrom": "comanda_item", "tableTo": "comanda", "columnsFrom": ["comanda_id"], "columnsTo": ["id"], "onDelete": "cascade", "onUpdate": "no action" },
+        "comanda_item_produto_id_produto_id_fk": { "name": "comanda_item_produto_id_produto_id_fk", "tableFrom": "comanda_item", "tableTo": "produto", "columnsFrom": ["produto_id"], "columnsTo": ["id"], "onDelete": "no action", "onUpdate": "no action" }
+      },
+      "compositePrimaryKeys": {}, "uniqueConstraints": {}, "checkConstraints": {}
+    },
+    "venda": {
+      "name": "venda",
+      "columns": {
+        "id": { "name": "id", "type": "integer", "primaryKey": true, "notNull": true, "autoincrement": true },
+        "total": { "name": "total", "type": "real", "primaryKey": false, "notNull": true, "autoincrement": false },
+        "desconto_valor": { "name": "desconto_valor", "type": "real", "primaryKey": false, "notNull": false, "autoincrement": false },
+        "desconto_percentual": { "name": "desconto_percentual", "type": "real", "primaryKey": false, "notNull": false, "autoincrement": false },
+        "total_final": { "name": "total_final", "type": "real", "primaryKey": false, "notNull": false, "autoincrement": false },
+        "forma_pagamento": { "name": "forma_pagamento", "type": "text", "primaryKey": false, "notNull": true, "autoincrement": false },
+        "valor_recebido": { "name": "valor_recebido", "type": "real", "primaryKey": false, "notNull": false, "autoincrement": false },
+        "troco": { "name": "troco", "type": "real", "primaryKey": false, "notNull": false, "autoincrement": false },
+        "created_at": { "name": "created_at", "type": "integer", "primaryKey": false, "notNull": true, "autoincrement": false, "default": "(unixepoch())" }
+      },
+      "indexes": { "idx_venda_created": { "name": "idx_venda_created", "columns": ["created_at"], "isUnique": false } },
+      "foreignKeys": {}, "compositePrimaryKeys": {}, "uniqueConstraints": {}, "checkConstraints": {}
+    },
+    "venda_item": {
+      "name": "venda_item",
+      "columns": {
+        "id": { "name": "id", "type": "integer", "primaryKey": true, "notNull": true, "autoincrement": true },
+        "venda_id": { "name": "venda_id", "type": "integer", "primaryKey": false, "notNull": true, "autoincrement": false },
+        "produto_id": { "name": "produto_id", "type": "integer", "primaryKey": false, "notNull": true, "autoincrement": false },
+        "nome_produto": { "name": "nome_produto", "type": "text", "primaryKey": false, "notNull": true, "autoincrement": false },
+        "quantidade": { "name": "quantidade", "type": "integer", "primaryKey": false, "notNull": true, "autoincrement": false, "default": 1 },
+        "preco_unitario": { "name": "preco_unitario", "type": "real", "primaryKey": false, "notNull": true, "autoincrement": false },
+        "subtotal": { "name": "subtotal", "type": "real", "primaryKey": false, "notNull": true, "autoincrement": false }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "venda_item_venda_id_venda_id_fk": { "name": "venda_item_venda_id_venda_id_fk", "tableFrom": "venda_item", "tableTo": "venda", "columnsFrom": ["venda_id"], "columnsTo": ["id"], "onDelete": "cascade", "onUpdate": "no action" },
+        "venda_item_produto_id_produto_id_fk": { "name": "venda_item_produto_id_produto_id_fk", "tableFrom": "venda_item", "tableTo": "produto", "columnsFrom": ["produto_id"], "columnsTo": ["id"], "onDelete": "no action", "onUpdate": "no action" }
+      },
+      "compositePrimaryKeys": {}, "uniqueConstraints": {}, "checkConstraints": {}
+    },
+    "promocao": {
+      "name": "promocao",
+      "columns": {
+        "id": { "name": "id", "type": "integer", "primaryKey": true, "notNull": true, "autoincrement": true },
+        "nome": { "name": "nome", "type": "text", "primaryKey": false, "notNull": true, "autoincrement": false },
+        "tipo": { "name": "tipo", "type": "text", "primaryKey": false, "notNull": true, "autoincrement": false },
+        "valor": { "name": "valor", "type": "real", "primaryKey": false, "notNull": true, "autoincrement": false },
+        "data_inicio": { "name": "data_inicio", "type": "text", "primaryKey": false, "notNull": true, "autoincrement": false },
+        "data_fim": { "name": "data_fim", "type": "text", "primaryKey": false, "notNull": true, "autoincrement": false },
+        "hora_inicio": { "name": "hora_inicio", "type": "text", "primaryKey": false, "notNull": false, "autoincrement": false },
+        "hora_fim": { "name": "hora_fim", "type": "text", "primaryKey": false, "notNull": false, "autoincrement": false },
+        "ativo": { "name": "ativo", "type": "integer", "primaryKey": false, "notNull": true, "autoincrement": false, "default": true },
+        "created_at": { "name": "created_at", "type": "integer", "primaryKey": false, "notNull": true, "autoincrement": false, "default": "(unixepoch())" }
+      },
+      "indexes": {}, "foreignKeys": {}, "compositePrimaryKeys": {}, "uniqueConstraints": {}, "checkConstraints": {}
+    },
+    "promocao_produto": {
+      "name": "promocao_produto",
+      "columns": {
+        "id": { "name": "id", "type": "integer", "primaryKey": true, "notNull": true, "autoincrement": true },
+        "promocao_id": { "name": "promocao_id", "type": "integer", "primaryKey": false, "notNull": true, "autoincrement": false },
+        "produto_id": { "name": "produto_id", "type": "integer", "primaryKey": false, "notNull": true, "autoincrement": false }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "promocao_produto_promocao_id_promocao_id_fk": { "name": "promocao_produto_promocao_id_promocao_id_fk", "tableFrom": "promocao_produto", "tableTo": "promocao", "columnsFrom": ["promocao_id"], "columnsTo": ["id"], "onDelete": "cascade", "onUpdate": "no action" },
+        "promocao_produto_produto_id_produto_id_fk": { "name": "promocao_produto_produto_id_produto_id_fk", "tableFrom": "promocao_produto", "tableTo": "produto", "columnsFrom": ["produto_id"], "columnsTo": ["id"], "onDelete": "cascade", "onUpdate": "no action" }
+      },
+      "compositePrimaryKeys": {}, "uniqueConstraints": {}, "checkConstraints": {}
+    },
+    "produto_apresentacao": {
+      "name": "produto_apresentacao",
+      "columns": {
+        "id": { "name": "id", "type": "integer", "primaryKey": true, "notNull": true, "autoincrement": true },
+        "produto_id": { "name": "produto_id", "type": "integer", "primaryKey": false, "notNull": true, "autoincrement": false },
+        "nome": { "name": "nome", "type": "text", "primaryKey": false, "notNull": true, "autoincrement": false },
+        "unidade": { "name": "unidade", "type": "text", "primaryKey": false, "notNull": true, "autoincrement": false },
+        "tipo_saldo": { "name": "tipo_saldo", "type": "text", "primaryKey": false, "notNull": true, "autoincrement": false },
+        "fator_base": { "name": "fator_base", "type": "integer", "primaryKey": false, "notNull": true, "autoincrement": false },
+        "ativo": { "name": "ativo", "type": "integer", "primaryKey": false, "notNull": true, "autoincrement": false, "default": true },
+        "created_at": { "name": "created_at", "type": "integer", "primaryKey": false, "notNull": true, "autoincrement": false, "default": "(unixepoch())" }
+      },
+      "indexes": { "idx_apresentacao_produto": { "name": "idx_apresentacao_produto", "columns": ["produto_id"], "isUnique": false } },
+      "foreignKeys": { "produto_apresentacao_produto_id_produto_id_fk": { "name": "produto_apresentacao_produto_id_produto_id_fk", "tableFrom": "produto_apresentacao", "tableTo": "produto", "columnsFrom": ["produto_id"], "columnsTo": ["id"], "onDelete": "no action", "onUpdate": "no action" } },
+      "compositePrimaryKeys": {}, "uniqueConstraints": {},
+      "checkConstraints": { "ck_apresentacao_fator_positivo": { "name": "ck_apresentacao_fator_positivo", "value": "fator_base > 0" } }
+    },
+    "ficha_tecnica_item": {
+      "name": "ficha_tecnica_item",
+      "columns": {
+        "id": { "name": "id", "type": "integer", "primaryKey": true, "notNull": true, "autoincrement": true },
+        "produto_preparado_id": { "name": "produto_preparado_id", "type": "integer", "primaryKey": false, "notNull": true, "autoincrement": false },
+        "ingrediente_id": { "name": "ingrediente_id", "type": "integer", "primaryKey": false, "notNull": true, "autoincrement": false },
+        "quantidade_ml": { "name": "quantidade_ml", "type": "integer", "primaryKey": false, "notNull": true, "autoincrement": false },
+        "created_at": { "name": "created_at", "type": "integer", "primaryKey": false, "notNull": true, "autoincrement": false, "default": "(unixepoch())" }
+      },
+      "indexes": { "uq_ficha_preparado_ingrediente": { "name": "uq_ficha_preparado_ingrediente", "columns": ["produto_preparado_id", "ingrediente_id"], "isUnique": true } },
+      "foreignKeys": {
+        "ficha_tecnica_item_produto_preparado_id_produto_id_fk": { "name": "ficha_tecnica_item_produto_preparado_id_produto_id_fk", "tableFrom": "ficha_tecnica_item", "tableTo": "produto", "columnsFrom": ["produto_preparado_id"], "columnsTo": ["id"], "onDelete": "no action", "onUpdate": "no action" },
+        "ficha_tecnica_item_ingrediente_id_produto_id_fk": { "name": "ficha_tecnica_item_ingrediente_id_produto_id_fk", "tableFrom": "ficha_tecnica_item", "tableTo": "produto", "columnsFrom": ["ingrediente_id"], "columnsTo": ["id"], "onDelete": "no action", "onUpdate": "no action" }
+      },
+      "compositePrimaryKeys": {}, "uniqueConstraints": {},
+      "checkConstraints": { "ck_ficha_quantidade_positiva": { "name": "ck_ficha_quantidade_positiva", "value": "quantidade_ml > 0" } }
+    },
+    "movimento_estoque": {
+      "name": "movimento_estoque",
+      "columns": {
+        "id": { "name": "id", "type": "integer", "primaryKey": true, "notNull": true, "autoincrement": true },
+        "produto_id": { "name": "produto_id", "type": "integer", "primaryKey": false, "notNull": true, "autoincrement": false },
+        "tipo_saldo": { "name": "tipo_saldo", "type": "text", "primaryKey": false, "notNull": true, "autoincrement": false },
+        "quantidade_base": { "name": "quantidade_base", "type": "integer", "primaryKey": false, "notNull": true, "autoincrement": false },
+        "tipo_movimento": { "name": "tipo_movimento", "type": "text", "primaryKey": false, "notNull": true, "autoincrement": false },
+        "origem_tipo": { "name": "origem_tipo", "type": "text", "primaryKey": false, "notNull": false, "autoincrement": false },
+        "origem_id": { "name": "origem_id", "type": "integer", "primaryKey": false, "notNull": false, "autoincrement": false },
+        "movimento_estornado_id": { "name": "movimento_estornado_id", "type": "integer", "primaryKey": false, "notNull": false, "autoincrement": false },
+        "observacao": { "name": "observacao", "type": "text", "primaryKey": false, "notNull": false, "autoincrement": false },
+        "created_at": { "name": "created_at", "type": "integer", "primaryKey": false, "notNull": true, "autoincrement": false, "default": "(unixepoch())" }
+      },
+      "indexes": {
+        "idx_movimento_produto_saldo": { "name": "idx_movimento_produto_saldo", "columns": ["produto_id", "tipo_saldo"], "isUnique": false },
+        "idx_movimento_origem": { "name": "idx_movimento_origem", "columns": ["origem_tipo", "origem_id"], "isUnique": false }
+      },
+      "foreignKeys": {
+        "movimento_estoque_produto_id_produto_id_fk": { "name": "movimento_estoque_produto_id_produto_id_fk", "tableFrom": "movimento_estoque", "tableTo": "produto", "columnsFrom": ["produto_id"], "columnsTo": ["id"], "onDelete": "no action", "onUpdate": "no action" },
+        "movimento_estoque_movimento_estornado_id_movimento_estoque_id_fk": { "name": "movimento_estoque_movimento_estornado_id_movimento_estoque_id_fk", "tableFrom": "movimento_estoque", "tableTo": "movimento_estoque", "columnsFrom": ["movimento_estornado_id"], "columnsTo": ["id"], "onDelete": "no action", "onUpdate": "no action" }
+      },
+      "compositePrimaryKeys": {}, "uniqueConstraints": {},
+      "checkConstraints": { "ck_movimento_quantidade_nao_zero": { "name": "ck_movimento_quantidade_nao_zero", "value": "quantidade_base <> 0" } }
+    },
+    "caixa_sessao": {
+      "name": "caixa_sessao",
+      "columns": {
+        "id": { "name": "id", "type": "integer", "primaryKey": true, "notNull": true, "autoincrement": true },
+        "data_operacional": { "name": "data_operacional", "type": "text", "primaryKey": false, "notNull": true, "autoincrement": false },
+        "status": { "name": "status", "type": "text", "primaryKey": false, "notNull": true, "autoincrement": false, "default": "'aberto'" },
+        "fundo_inicial_centavos": { "name": "fundo_inicial_centavos", "type": "integer", "primaryKey": false, "notNull": true, "autoincrement": false },
+        "total_dinheiro_centavos": { "name": "total_dinheiro_centavos", "type": "integer", "primaryKey": false, "notNull": true, "autoincrement": false, "default": 0 },
+        "total_pix_centavos": { "name": "total_pix_centavos", "type": "integer", "primaryKey": false, "notNull": true, "autoincrement": false, "default": 0 },
+        "total_cartao_centavos": { "name": "total_cartao_centavos", "type": "integer", "primaryKey": false, "notNull": true, "autoincrement": false, "default": 0 },
+        "valor_esperado_dinheiro_centavos": { "name": "valor_esperado_dinheiro_centavos", "type": "integer", "primaryKey": false, "notNull": false, "autoincrement": false },
+        "valor_contado_centavos": { "name": "valor_contado_centavos", "type": "integer", "primaryKey": false, "notNull": false, "autoincrement": false },
+        "diferenca_centavos": { "name": "diferenca_centavos", "type": "integer", "primaryKey": false, "notNull": false, "autoincrement": false },
+        "observacao_fechamento": { "name": "observacao_fechamento", "type": "text", "primaryKey": false, "notNull": false, "autoincrement": false },
+        "aberta_at": { "name": "aberta_at", "type": "integer", "primaryKey": false, "notNull": true, "autoincrement": false, "default": "(unixepoch())" },
+        "fechada_at": { "name": "fechada_at", "type": "integer", "primaryKey": false, "notNull": false, "autoincrement": false }
+      },
+      "indexes": { "caixa_sessao_data_operacional_unique": { "name": "caixa_sessao_data_operacional_unique", "columns": ["data_operacional"], "isUnique": true } },
+      "foreignKeys": {}, "compositePrimaryKeys": {}, "uniqueConstraints": {}, "checkConstraints": {}
+    },
+    "consumo": {
+      "name": "consumo",
+      "columns": {
+        "id": { "name": "id", "type": "integer", "primaryKey": true, "notNull": true, "autoincrement": true },
+        "caixa_id": { "name": "caixa_id", "type": "integer", "primaryKey": false, "notNull": true, "autoincrement": false },
+        "idempotency_key": { "name": "idempotency_key", "type": "text", "primaryKey": false, "notNull": true, "autoincrement": false },
+        "status": { "name": "status", "type": "text", "primaryKey": false, "notNull": true, "autoincrement": false, "default": "'concluido'" },
+        "total_bruto_centavos": { "name": "total_bruto_centavos", "type": "integer", "primaryKey": false, "notNull": true, "autoincrement": false },
+        "desconto_centavos": { "name": "desconto_centavos", "type": "integer", "primaryKey": false, "notNull": true, "autoincrement": false, "default": 0 },
+        "total_final_centavos": { "name": "total_final_centavos", "type": "integer", "primaryKey": false, "notNull": true, "autoincrement": false },
+        "created_at": { "name": "created_at", "type": "integer", "primaryKey": false, "notNull": true, "autoincrement": false, "default": "(unixepoch())" },
+        "estornado_at": { "name": "estornado_at", "type": "integer", "primaryKey": false, "notNull": false, "autoincrement": false }
+      },
+      "indexes": {
+        "consumo_idempotency_key_unique": { "name": "consumo_idempotency_key_unique", "columns": ["idempotency_key"], "isUnique": true },
+        "idx_consumo_caixa": { "name": "idx_consumo_caixa", "columns": ["caixa_id"], "isUnique": false }
+      },
+      "foreignKeys": { "consumo_caixa_id_caixa_sessao_id_fk": { "name": "consumo_caixa_id_caixa_sessao_id_fk", "tableFrom": "consumo", "tableTo": "caixa_sessao", "columnsFrom": ["caixa_id"], "columnsTo": ["id"], "onDelete": "no action", "onUpdate": "no action" } },
+      "compositePrimaryKeys": {}, "uniqueConstraints": {}, "checkConstraints": {}
+    },
+    "consumo_item": {
+      "name": "consumo_item",
+      "columns": {
+        "id": { "name": "id", "type": "integer", "primaryKey": true, "notNull": true, "autoincrement": true },
+        "consumo_id": { "name": "consumo_id", "type": "integer", "primaryKey": false, "notNull": true, "autoincrement": false },
+        "produto_id": { "name": "produto_id", "type": "integer", "primaryKey": false, "notNull": true, "autoincrement": false },
+        "apresentacao_id": { "name": "apresentacao_id", "type": "integer", "primaryKey": false, "notNull": false, "autoincrement": false },
+        "nome_produto": { "name": "nome_produto", "type": "text", "primaryKey": false, "notNull": true, "autoincrement": false },
+        "quantidade": { "name": "quantidade", "type": "integer", "primaryKey": false, "notNull": true, "autoincrement": false },
+        "preco_unitario_centavos": { "name": "preco_unitario_centavos", "type": "integer", "primaryKey": false, "notNull": true, "autoincrement": false },
+        "subtotal_centavos": { "name": "subtotal_centavos", "type": "integer", "primaryKey": false, "notNull": true, "autoincrement": false },
+        "created_at": { "name": "created_at", "type": "integer", "primaryKey": false, "notNull": true, "autoincrement": false, "default": "(unixepoch())" }
+      },
+      "indexes": { "idx_consumo_item_consumo": { "name": "idx_consumo_item_consumo", "columns": ["consumo_id"], "isUnique": false } },
+      "foreignKeys": {
+        "consumo_item_consumo_id_consumo_id_fk": { "name": "consumo_item_consumo_id_consumo_id_fk", "tableFrom": "consumo_item", "tableTo": "consumo", "columnsFrom": ["consumo_id"], "columnsTo": ["id"], "onDelete": "no action", "onUpdate": "no action" },
+        "consumo_item_produto_id_produto_id_fk": { "name": "consumo_item_produto_id_produto_id_fk", "tableFrom": "consumo_item", "tableTo": "produto", "columnsFrom": ["produto_id"], "columnsTo": ["id"], "onDelete": "no action", "onUpdate": "no action" },
+        "consumo_item_apresentacao_id_produto_apresentacao_id_fk": { "name": "consumo_item_apresentacao_id_produto_apresentacao_id_fk", "tableFrom": "consumo_item", "tableTo": "produto_apresentacao", "columnsFrom": ["apresentacao_id"], "columnsTo": ["id"], "onDelete": "no action", "onUpdate": "no action" }
+      },
+      "compositePrimaryKeys": {}, "uniqueConstraints": {},
+      "checkConstraints": { "ck_consumo_item_quantidade_positiva": { "name": "ck_consumo_item_quantidade_positiva", "value": "quantidade > 0" } }
+    },
+    "consumo_item_ingrediente": {
+      "name": "consumo_item_ingrediente",
+      "columns": {
+        "id": { "name": "id", "type": "integer", "primaryKey": true, "notNull": true, "autoincrement": true },
+        "consumo_item_id": { "name": "consumo_item_id", "type": "integer", "primaryKey": false, "notNull": true, "autoincrement": false },
+        "ingrediente_id": { "name": "ingrediente_id", "type": "integer", "primaryKey": false, "notNull": true, "autoincrement": false },
+        "nome_ingrediente": { "name": "nome_ingrediente", "type": "text", "primaryKey": false, "notNull": true, "autoincrement": false },
+        "quantidade_ml": { "name": "quantidade_ml", "type": "integer", "primaryKey": false, "notNull": true, "autoincrement": false },
+        "created_at": { "name": "created_at", "type": "integer", "primaryKey": false, "notNull": true, "autoincrement": false, "default": "(unixepoch())" }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "consumo_item_ingrediente_consumo_item_id_consumo_item_id_fk": { "name": "consumo_item_ingrediente_consumo_item_id_consumo_item_id_fk", "tableFrom": "consumo_item_ingrediente", "tableTo": "consumo_item", "columnsFrom": ["consumo_item_id"], "columnsTo": ["id"], "onDelete": "no action", "onUpdate": "no action" },
+        "consumo_item_ingrediente_ingrediente_id_produto_id_fk": { "name": "consumo_item_ingrediente_ingrediente_id_produto_id_fk", "tableFrom": "consumo_item_ingrediente", "tableTo": "produto", "columnsFrom": ["ingrediente_id"], "columnsTo": ["id"], "onDelete": "no action", "onUpdate": "no action" }
+      },
+      "compositePrimaryKeys": {}, "uniqueConstraints": {},
+      "checkConstraints": { "ck_consumo_ingrediente_quantidade_positiva": { "name": "ck_consumo_ingrediente_quantidade_positiva", "value": "quantidade_ml > 0" } }
+    },
+    "comanda_lancamento": {
+      "name": "comanda_lancamento",
+      "columns": {
+        "id": { "name": "id", "type": "integer", "primaryKey": true, "notNull": true, "autoincrement": true },
+        "comanda_id": { "name": "comanda_id", "type": "integer", "primaryKey": false, "notNull": true, "autoincrement": false },
+        "tipo": { "name": "tipo", "type": "text", "primaryKey": false, "notNull": true, "autoincrement": false },
+        "valor_centavos": { "name": "valor_centavos", "type": "integer", "primaryKey": false, "notNull": true, "autoincrement": false },
+        "descricao": { "name": "descricao", "type": "text", "primaryKey": false, "notNull": true, "autoincrement": false },
+        "origem_tipo": { "name": "origem_tipo", "type": "text", "primaryKey": false, "notNull": true, "autoincrement": false },
+        "origem_id": { "name": "origem_id", "type": "integer", "primaryKey": false, "notNull": false, "autoincrement": false },
+        "estorna_lancamento_id": { "name": "estorna_lancamento_id", "type": "integer", "primaryKey": false, "notNull": false, "autoincrement": false },
+        "created_at": { "name": "created_at", "type": "integer", "primaryKey": false, "notNull": true, "autoincrement": false, "default": "(unixepoch())" }
+      },
+      "indexes": { "idx_lancamento_comanda": { "name": "idx_lancamento_comanda", "columns": ["comanda_id"], "isUnique": false } },
+      "foreignKeys": {
+        "comanda_lancamento_comanda_id_comanda_id_fk": { "name": "comanda_lancamento_comanda_id_comanda_id_fk", "tableFrom": "comanda_lancamento", "tableTo": "comanda", "columnsFrom": ["comanda_id"], "columnsTo": ["id"], "onDelete": "no action", "onUpdate": "no action" },
+        "comanda_lancamento_estorna_lancamento_id_comanda_lancamento_id_fk": { "name": "comanda_lancamento_estorna_lancamento_id_comanda_lancamento_id_fk", "tableFrom": "comanda_lancamento", "tableTo": "comanda_lancamento", "columnsFrom": ["estorna_lancamento_id"], "columnsTo": ["id"], "onDelete": "no action", "onUpdate": "no action" }
+      },
+      "compositePrimaryKeys": {}, "uniqueConstraints": {},
+      "checkConstraints": { "ck_lancamento_valor_positivo": { "name": "ck_lancamento_valor_positivo", "value": "valor_centavos > 0" } }
+    },
+    "rateio": {
+      "name": "rateio",
+      "columns": {
+        "id": { "name": "id", "type": "integer", "primaryKey": true, "notNull": true, "autoincrement": true },
+        "consumo_item_id": { "name": "consumo_item_id", "type": "integer", "primaryKey": false, "notNull": true, "autoincrement": false },
+        "destino": { "name": "destino", "type": "text", "primaryKey": false, "notNull": true, "autoincrement": false },
+        "valor_centavos": { "name": "valor_centavos", "type": "integer", "primaryKey": false, "notNull": true, "autoincrement": false },
+        "comanda_id": { "name": "comanda_id", "type": "integer", "primaryKey": false, "notNull": false, "autoincrement": false },
+        "comanda_lancamento_id": { "name": "comanda_lancamento_id", "type": "integer", "primaryKey": false, "notNull": false, "autoincrement": false },
+        "created_at": { "name": "created_at", "type": "integer", "primaryKey": false, "notNull": true, "autoincrement": false, "default": "(unixepoch())" }
+      },
+      "indexes": { "idx_rateio_item": { "name": "idx_rateio_item", "columns": ["consumo_item_id"], "isUnique": false } },
+      "foreignKeys": {
+        "rateio_consumo_item_id_consumo_item_id_fk": { "name": "rateio_consumo_item_id_consumo_item_id_fk", "tableFrom": "rateio", "tableTo": "consumo_item", "columnsFrom": ["consumo_item_id"], "columnsTo": ["id"], "onDelete": "no action", "onUpdate": "no action" },
+        "rateio_comanda_id_comanda_id_fk": { "name": "rateio_comanda_id_comanda_id_fk", "tableFrom": "rateio", "tableTo": "comanda", "columnsFrom": ["comanda_id"], "columnsTo": ["id"], "onDelete": "no action", "onUpdate": "no action" },
+        "rateio_comanda_lancamento_id_comanda_lancamento_id_fk": { "name": "rateio_comanda_lancamento_id_comanda_lancamento_id_fk", "tableFrom": "rateio", "tableTo": "comanda_lancamento", "columnsFrom": ["comanda_lancamento_id"], "columnsTo": ["id"], "onDelete": "no action", "onUpdate": "no action" }
+      },
+      "compositePrimaryKeys": {}, "uniqueConstraints": {},
+      "checkConstraints": { "ck_rateio_valor_positivo": { "name": "ck_rateio_valor_positivo", "value": "valor_centavos > 0" } }
+    },
+    "recebimento": {
+      "name": "recebimento",
+      "columns": {
+        "id": { "name": "id", "type": "integer", "primaryKey": true, "notNull": true, "autoincrement": true },
+        "caixa_id": { "name": "caixa_id", "type": "integer", "primaryKey": false, "notNull": true, "autoincrement": false },
+        "comanda_id": { "name": "comanda_id", "type": "integer", "primaryKey": false, "notNull": false, "autoincrement": false },
+        "consumo_id": { "name": "consumo_id", "type": "integer", "primaryKey": false, "notNull": false, "autoincrement": false },
+        "idempotency_key": { "name": "idempotency_key", "type": "text", "primaryKey": false, "notNull": true, "autoincrement": false },
+        "total_centavos": { "name": "total_centavos", "type": "integer", "primaryKey": false, "notNull": true, "autoincrement": false },
+        "valor_recebido_dinheiro_centavos": { "name": "valor_recebido_dinheiro_centavos", "type": "integer", "primaryKey": false, "notNull": false, "autoincrement": false },
+        "troco_centavos": { "name": "troco_centavos", "type": "integer", "primaryKey": false, "notNull": false, "autoincrement": false },
+        "status": { "name": "status", "type": "text", "primaryKey": false, "notNull": true, "autoincrement": false, "default": "'confirmado'" },
+        "created_at": { "name": "created_at", "type": "integer", "primaryKey": false, "notNull": true, "autoincrement": false, "default": "(unixepoch())" },
+        "estornado_at": { "name": "estornado_at", "type": "integer", "primaryKey": false, "notNull": false, "autoincrement": false }
+      },
+      "indexes": {
+        "recebimento_idempotency_key_unique": { "name": "recebimento_idempotency_key_unique", "columns": ["idempotency_key"], "isUnique": true },
+        "idx_recebimento_caixa": { "name": "idx_recebimento_caixa", "columns": ["caixa_id"], "isUnique": false }
+      },
+      "foreignKeys": {
+        "recebimento_caixa_id_caixa_sessao_id_fk": { "name": "recebimento_caixa_id_caixa_sessao_id_fk", "tableFrom": "recebimento", "tableTo": "caixa_sessao", "columnsFrom": ["caixa_id"], "columnsTo": ["id"], "onDelete": "no action", "onUpdate": "no action" },
+        "recebimento_comanda_id_comanda_id_fk": { "name": "recebimento_comanda_id_comanda_id_fk", "tableFrom": "recebimento", "tableTo": "comanda", "columnsFrom": ["comanda_id"], "columnsTo": ["id"], "onDelete": "no action", "onUpdate": "no action" },
+        "recebimento_consumo_id_consumo_id_fk": { "name": "recebimento_consumo_id_consumo_id_fk", "tableFrom": "recebimento", "tableTo": "consumo", "columnsFrom": ["consumo_id"], "columnsTo": ["id"], "onDelete": "no action", "onUpdate": "no action" }
+      },
+      "compositePrimaryKeys": {}, "uniqueConstraints": {}, "checkConstraints": {}
+    },
+    "recebimento_parcela": {
+      "name": "recebimento_parcela",
+      "columns": {
+        "id": { "name": "id", "type": "integer", "primaryKey": true, "notNull": true, "autoincrement": true },
+        "recebimento_id": { "name": "recebimento_id", "type": "integer", "primaryKey": false, "notNull": true, "autoincrement": false },
+        "forma_pagamento": { "name": "forma_pagamento", "type": "text", "primaryKey": false, "notNull": true, "autoincrement": false },
+        "valor_centavos": { "name": "valor_centavos", "type": "integer", "primaryKey": false, "notNull": true, "autoincrement": false }
+      },
+      "indexes": {},
+      "foreignKeys": { "recebimento_parcela_recebimento_id_recebimento_id_fk": { "name": "recebimento_parcela_recebimento_id_recebimento_id_fk", "tableFrom": "recebimento_parcela", "tableTo": "recebimento", "columnsFrom": ["recebimento_id"], "columnsTo": ["id"], "onDelete": "no action", "onUpdate": "no action" } },
+      "compositePrimaryKeys": {}, "uniqueConstraints": {},
+      "checkConstraints": { "ck_recebimento_parcela_valor_positivo": { "name": "ck_recebimento_parcela_valor_positivo", "value": "valor_centavos > 0" } }
+    },
+    "compra_estoque": {
+      "name": "compra_estoque",
+      "columns": {
+        "id": { "name": "id", "type": "integer", "primaryKey": true, "notNull": true, "autoincrement": true },
+        "idempotency_key": { "name": "idempotency_key", "type": "text", "primaryKey": false, "notNull": false, "autoincrement": false },
+        "request_fingerprint": { "name": "request_fingerprint", "type": "text", "primaryKey": false, "notNull": false, "autoincrement": false },
+        "data": { "name": "data", "type": "text", "primaryKey": false, "notNull": true, "autoincrement": false },
+        "custo_total_centavos": { "name": "custo_total_centavos", "type": "integer", "primaryKey": false, "notNull": true, "autoincrement": false },
+        "observacao": { "name": "observacao", "type": "text", "primaryKey": false, "notNull": false, "autoincrement": false },
+        "created_at": { "name": "created_at", "type": "integer", "primaryKey": false, "notNull": true, "autoincrement": false, "default": "(unixepoch())" }
+      },
+      "indexes": { "compra_estoque_idempotency_key_unique": { "name": "compra_estoque_idempotency_key_unique", "columns": ["idempotency_key"], "isUnique": true } }, "foreignKeys": {}, "compositePrimaryKeys": {}, "uniqueConstraints": {}, "checkConstraints": {}
+    },
+    "compra_estoque_item": {
+      "name": "compra_estoque_item",
+      "columns": {
+        "id": { "name": "id", "type": "integer", "primaryKey": true, "notNull": true, "autoincrement": true },
+        "compra_id": { "name": "compra_id", "type": "integer", "primaryKey": false, "notNull": true, "autoincrement": false },
+        "produto_id": { "name": "produto_id", "type": "integer", "primaryKey": false, "notNull": true, "autoincrement": false },
+        "apresentacao_id": { "name": "apresentacao_id", "type": "integer", "primaryKey": false, "notNull": true, "autoincrement": false },
+        "quantidade": { "name": "quantidade", "type": "integer", "primaryKey": false, "notNull": true, "autoincrement": false },
+        "quantidade_base": { "name": "quantidade_base", "type": "integer", "primaryKey": false, "notNull": true, "autoincrement": false }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "compra_estoque_item_compra_id_compra_estoque_id_fk": { "name": "compra_estoque_item_compra_id_compra_estoque_id_fk", "tableFrom": "compra_estoque_item", "tableTo": "compra_estoque", "columnsFrom": ["compra_id"], "columnsTo": ["id"], "onDelete": "no action", "onUpdate": "no action" },
+        "compra_estoque_item_produto_id_produto_id_fk": { "name": "compra_estoque_item_produto_id_produto_id_fk", "tableFrom": "compra_estoque_item", "tableTo": "produto", "columnsFrom": ["produto_id"], "columnsTo": ["id"], "onDelete": "no action", "onUpdate": "no action" },
+        "compra_estoque_item_apresentacao_id_produto_apresentacao_id_fk": { "name": "compra_estoque_item_apresentacao_id_produto_apresentacao_id_fk", "tableFrom": "compra_estoque_item", "tableTo": "produto_apresentacao", "columnsFrom": ["apresentacao_id"], "columnsTo": ["id"], "onDelete": "no action", "onUpdate": "no action" }
+      },
+      "compositePrimaryKeys": {}, "uniqueConstraints": {},
+      "checkConstraints": {
+        "ck_compra_item_quantidade_positiva": { "name": "ck_compra_item_quantidade_positiva", "value": "quantidade > 0" },
+        "ck_compra_item_base_positiva": { "name": "ck_compra_item_base_positiva", "value": "quantidade_base > 0" }
+      }
+    },
+    "despesa": {
+      "name": "despesa",
+      "columns": {
+        "id": { "name": "id", "type": "integer", "primaryKey": true, "notNull": true, "autoincrement": true },
+        "descricao": { "name": "descricao", "type": "text", "primaryKey": false, "notNull": true, "autoincrement": false },
+        "categoria": { "name": "categoria", "type": "text", "primaryKey": false, "notNull": true, "autoincrement": false },
+        "valor_centavos": { "name": "valor_centavos", "type": "integer", "primaryKey": false, "notNull": true, "autoincrement": false },
+        "data": { "name": "data", "type": "text", "primaryKey": false, "notNull": true, "autoincrement": false },
+        "created_at": { "name": "created_at", "type": "integer", "primaryKey": false, "notNull": true, "autoincrement": false, "default": "(unixepoch())" }
+      },
+      "indexes": {}, "foreignKeys": {}, "compositePrimaryKeys": {}, "uniqueConstraints": {},
+      "checkConstraints": { "ck_despesa_valor_positivo": { "name": "ck_despesa_valor_positivo", "value": "valor_centavos > 0" } }
+    }
+  },
+  "enums": {},
+  "_meta": { "schemas": {}, "tables": {}, "columns": {} }
+}

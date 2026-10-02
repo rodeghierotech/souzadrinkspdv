@@ -1,11 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { headers } from "next/headers";
-import { eq, inArray } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { auth } from "@/lib/auth";
 import { db } from "@/db";
 import { fichaTecnicaItem, produto } from "@/db/schema";
-import { validarFichaTecnica } from "@/lib/services/catalog-validation";
+import { ErroProdutoFichaNaoEncontrado, salvarFichaTecnica } from "@/lib/services/technical-sheet-service";
 
 const schema = z.object({ itens: z.array(z.object({ ingredienteId: z.number().int().positive(), quantidadeMl: z.number().int().positive() })) });
 type Contexto = { params: Promise<{ id: string }> };
@@ -39,16 +39,12 @@ export async function PUT(request: NextRequest, { params }: Contexto) {
     if (!Number.isSafeInteger(produtoId) || produtoId <= 0) return NextResponse.json({ error: "Produto inválido" }, { status: 400 });
     const parsed = schema.safeParse(await request.json());
     if (!parsed.success) return NextResponse.json({ error: parsed.error.errors[0].message }, { status: 400 });
-    const ids = [...new Set([produtoId, ...parsed.data.itens.map((i) => i.ingredienteId)])];
-    const produtos = await db.select({ id: produto.id, tipoEstoque: produto.tipoEstoque }).from(produto).where(inArray(produto.id, ids));
-    if (!produtos.some((p) => p.id === produtoId)) return NextResponse.json({ error: "Produto não encontrado" }, { status: 404 });
-    try { validarFichaTecnica(produtoId, parsed.data.itens, new Map(produtos.map((p) => [p.id, p.tipoEstoque]))); }
-    catch (error) { return NextResponse.json({ error: (error as Error).message }, { status: 400 }); }
-    const itens = db.transaction((tx) => {
-      tx.delete(fichaTecnicaItem).where(eq(fichaTecnicaItem.produtoPreparadoId, produtoId)).run();
-      if (!parsed.data.itens.length) return [];
-      return tx.insert(fichaTecnicaItem).values(parsed.data.itens.map((item) => ({ produtoPreparadoId: produtoId, ...item }))).returning().all();
-    });
+    let itens;
+    try { itens = db.transaction((tx) => salvarFichaTecnica(produtoId, parsed.data.itens, tx)); }
+    catch (error) {
+      if (error instanceof ErroProdutoFichaNaoEncontrado) return NextResponse.json({ error: error.message }, { status: 404 });
+      return NextResponse.json({ error: (error as Error).message }, { status: 400 });
+    }
     return NextResponse.json({ data: itens });
   } catch (error) { return erro(error); }
 }

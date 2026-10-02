@@ -1,11 +1,12 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useRegistrarEntrada } from "@/hooks/use-estoque";
 import type { ProdutoAPI } from "@/types";
+import { prepararTentativaCompra, type TentativaCompra } from "./purchase-draft";
 
 function hojeLocal() { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; }
 
@@ -17,20 +18,30 @@ export function StockEntryForm({ produtos }: { produtos: ProdutoAPI[] }) {
   const [custo, setCusto] = useState("");
   const [data, setData] = useState(hojeLocal);
   const [observacao, setObservacao] = useState("");
-  const [compraKey, setCompraKey] = useState(() => crypto.randomUUID());
+  const tentativaCompra = useRef<TentativaCompra | null>(null);
   const mutation = useRegistrarEntrada();
-  const limpar = () => { setProdutoId(0); setApresentacaoId(0); setQuantidade(1); setCusto(""); setData(hojeLocal()); setObservacao(""); setCompraKey(crypto.randomUUID()); };
+  const limpar = () => { setProdutoId(0); setApresentacaoId(0); setQuantidade(1); setCusto(""); setData(hojeLocal()); setObservacao(""); tentativaCompra.current = null; };
   const selecionado = produtos.find((p) => p.id === produtoId);
   const apresentacoes = (selecionado?.apresentacoes ?? []).filter((a) => a.ativo);
   const submit = async (event: FormEvent) => {
     event.preventDefault();
+    const item = { produtoId, apresentacaoId, quantidade };
+    const pedido = { data, custoTotalCentavos: Math.round(Number(custo) * 100), observacao, itens: [item] };
     try {
-      const item = { produtoId, apresentacaoId, quantidade };
-      if (tipo === "compra") await mutation.mutateAsync({ tipo, idempotencyKey: compraKey, data, custoTotalCentavos: Math.round(Number(custo) * 100), observacao, itens: [item] });
+      if (tipo === "compra") {
+        const tentativa = prepararTentativaCompra(pedido, tentativaCompra.current, () => crypto.randomUUID());
+        tentativaCompra.current = tentativa;
+        await mutation.mutateAsync({ tipo, idempotencyKey: tentativa.idempotencyKey, ...pedido });
+      }
       else await mutation.mutateAsync({ tipo, ...item, observacao });
       toast.success(tipo === "compra" ? "Compra e estoque registrados" : "Saldo inicial registrado");
-      setQuantidade(1); setCusto(""); setObservacao(""); setCompraKey(crypto.randomUUID());
-    } catch (error) { toast.error(error instanceof Error ? error.message : "Erro na entrada"); }
+      setQuantidade(1); setCusto(""); setObservacao(""); tentativaCompra.current = null;
+    } catch (error) {
+      if (error instanceof Error && (error as Error & { code?: string }).code === "IDEMPOTENCY_CONFLICT") {
+        tentativaCompra.current = prepararTentativaCompra(pedido, null, () => crypto.randomUUID());
+        toast.error("Os dados mudaram para uma chave já usada. Revise a compra e envie novamente como nova operação.");
+      } else toast.error(error instanceof Error ? error.message : "Erro na entrada");
+    }
   };
   return <form onSubmit={submit} className="rounded-xl border border-border bg-surface-elevated p-4 space-y-3">
     <h2 className="font-semibold text-sm">Entrada de estoque</h2>

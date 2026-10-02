@@ -16,7 +16,7 @@ async function obter<T>(url: string): Promise<T> {
 async function enviar<T>(url: string, input: unknown): Promise<T> {
   const response = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) });
   const json = await response.json();
-  if (!response.ok) throw new Error(json.error || "Erro ao salvar estoque");
+  if (!response.ok) throw Object.assign(new Error(json.error || "Erro ao salvar estoque"), { code: json.code as string | undefined });
   return json.data;
 }
 
