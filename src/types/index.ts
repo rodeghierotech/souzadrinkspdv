@@ -4,9 +4,40 @@ import type {
   ComandaItem,
   Categoria,
   StatusComanda,
+  UnidadeApresentacao,
+  TipoEstoque,
+  TipoSaldoEstoque,
+  TipoMovimentoEstoque,
+  DestinoRateio,
+  StatusCaixa,
+  TipoLancamentoComanda,
+  StatusConsumo,
+  StatusRecebimento,
+  Cliente,
+  ProdutoApresentacao,
+  FichaTecnicaItem,
+  MovimentoEstoque,
+  CaixaSessao,
+  Consumo,
+  ConsumoItem,
+  ConsumoItemIngrediente,
+  ComandaLancamento,
+  Rateio,
+  Recebimento,
+  RecebimentoParcela,
+  CompraEstoque,
+  CompraEstoqueItem,
+  Despesa,
 } from "@/db/schema";
 
-export type { Produto, Comanda, ComandaItem, Categoria, StatusComanda };
+export type {
+  Produto, Comanda, ComandaItem, Categoria, StatusComanda,
+  UnidadeApresentacao, TipoEstoque, TipoSaldoEstoque, TipoMovimentoEstoque,
+  DestinoRateio, StatusCaixa, TipoLancamentoComanda, StatusConsumo, StatusRecebimento,
+  Cliente, ProdutoApresentacao, FichaTecnicaItem, MovimentoEstoque, CaixaSessao,
+  Consumo, ConsumoItem, ConsumoItemIngrediente, ComandaLancamento, Rateio,
+  Recebimento, RecebimentoParcela, CompraEstoque, CompraEstoqueItem, Despesa,
+};
 
 // ─── API serializa Date → string ISO via JSON ────────────────────────────────
 // Drizzle retorna Date objects no servidor. Ao passar pela API route (JSON.stringify),
@@ -21,6 +52,10 @@ export interface ProdutoAPI {
   preco: number;
   codigoBarras: string | null;
   categoria: Categoria;
+  marca: string | null;
+  tipoEstoque: TipoEstoque;
+  conteudoEmbalagemMl: number | null;
+  volumeDoseMl: number | null;
   ativo: boolean;
   createdAt: DateISO;
   updatedAt: DateISO;
@@ -40,6 +75,7 @@ export interface ComandaItemAPI {
 export interface ComandaAPI {
   id: number;
   identificador: string;
+  clienteId: number | null;
   status: StatusComanda;
   total: number;
   observacao: string | null;
@@ -56,6 +92,10 @@ export interface ProdutoInput {
   preco: number;
   codigoBarras?: string;
   categoria: Categoria;
+  marca?: string | null;
+  tipoEstoque?: TipoEstoque;
+  conteudoEmbalagemMl?: number | null;
+  volumeDoseMl?: number | null;
 }
 
 export interface ComandaItemInput {
@@ -67,3 +107,16 @@ export interface ApiResponse<T> {
   data?: T;
   error?: string;
 }
+
+// Valores monetários do PDV integrado são sempre inteiros em centavos.
+// Conversão para R$ deve ocorrer apenas no limite da interface.
+export type ValorCentavos = number;
+
+export type PdvApiError =
+  | { ok: false; code: "CAIXA_FECHADO"; error: string }
+  | { ok: false; code: "RATEIO_INVALIDO"; error: string }
+  | { ok: false; code: "ABERTURA_EMBALAGEM_NECESSARIA"; error: string; produtoId?: number }
+  | { ok: false; code: "ESTOQUE_NEGATIVO_CONFIRMAR"; error: string; produtoId?: number }
+  | { ok: false; code: "OPERACAO_REPETIDA"; error: string; operacaoId?: number };
+
+export type PdvApiResponse<T> = { ok: true; data: T } | PdvApiError;

@@ -1,4 +1,4 @@
-import { sqliteTable, text, integer, real, index } from "drizzle-orm/sqlite-core";
+import { sqliteTable, text, integer, real, index, uniqueIndex, check, type AnySQLiteColumn } from "drizzle-orm/sqlite-core";
 import { sql } from "drizzle-orm";
 
 // ─── Better Auth Tables ─────────────────────────────────────────────────────
@@ -65,12 +65,35 @@ export const categorias = [
 
 export type Categoria = (typeof categorias)[number];
 
+export const tiposEstoque = ["sem_controle", "unidade", "liquido", "preparado"] as const;
+export type TipoEstoque = (typeof tiposEstoque)[number];
+export const unidadesApresentacao = ["ml", "litro", "unidade", "caixa", "dose"] as const;
+export type UnidadeApresentacao = (typeof unidadesApresentacao)[number];
+export const tiposSaldoEstoque = ["unidades_fechadas", "volume_aberto_ml"] as const;
+export type TipoSaldoEstoque = (typeof tiposSaldoEstoque)[number];
+export const tiposMovimentoEstoque = ["saldo_inicial", "compra", "venda", "abertura_embalagem", "consumo_ficha", "estorno", "ajuste"] as const;
+export type TipoMovimentoEstoque = (typeof tiposMovimentoEstoque)[number];
+export const destinosRateio = ["pagamento_imediato", "comanda"] as const;
+export type DestinoRateio = (typeof destinosRateio)[number];
+export const statusCaixa = ["aberto", "fechado"] as const;
+export type StatusCaixa = (typeof statusCaixa)[number];
+export const tiposLancamentoComanda = ["debito", "credito"] as const;
+export type TipoLancamentoComanda = (typeof tiposLancamentoComanda)[number];
+export const statusConsumo = ["concluido", "estornado"] as const;
+export type StatusConsumo = (typeof statusConsumo)[number];
+export const statusRecebimento = ["confirmado", "estornado"] as const;
+export type StatusRecebimento = (typeof statusRecebimento)[number];
+
 export const produto = sqliteTable("produto", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   nome: text("nome").notNull(),
   preco: real("preco").notNull(),
   codigoBarras: text("codigo_barras").unique(),
   categoria: text("categoria", { enum: categorias }).notNull().default("outro"),
+  marca: text("marca"),
+  tipoEstoque: text("tipo_estoque", { enum: tiposEstoque }).notNull().default("sem_controle"),
+  conteudoEmbalagemMl: integer("conteudo_embalagem_ml"),
+  volumeDoseMl: integer("volume_dose_ml"),
   ativo: integer("ativo", { mode: "boolean" }).notNull().default(true),
   createdAt: integer("created_at", { mode: "timestamp" }).notNull().default(sql`(unixepoch())`),
   updatedAt: integer("updated_at", { mode: "timestamp" }).notNull().default(sql`(unixepoch())`),
@@ -79,12 +102,22 @@ export const produto = sqliteTable("produto", {
   idx_ativo: index("idx_produto_ativo").on(table.ativo),
 }));
 
+export const cliente = sqliteTable("cliente", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  nome: text("nome").notNull(),
+  telefone: text("telefone"),
+  ativo: integer("ativo", { mode: "boolean" }).notNull().default(true),
+  createdAt: integer("created_at", { mode: "timestamp" }).notNull().default(sql`(unixepoch())`),
+  updatedAt: integer("updated_at", { mode: "timestamp" }).notNull().default(sql`(unixepoch())`),
+});
+
 export const statusComanda = ["aberta", "fechada", "cancelada"] as const;
 export type StatusComanda = (typeof statusComanda)[number];
 
 export const comanda = sqliteTable("comanda", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   identificador: text("identificador").notNull(),
+  clienteId: integer("cliente_id").references(() => cliente.id),
   status: text("status", { enum: statusComanda }).notNull().default("aberta"),
   total: real("total").notNull().default(0),
   observacao: text("observacao"),
@@ -175,6 +208,195 @@ export const promocaoProduto = sqliteTable("promocao_produto", {
     .references(() => produto.id, { onDelete: "cascade" }),
 });
 
+// ─── Catálogo, ficha técnica e estoque ──────────────────────────────────────
+
+export const produtoApresentacao = sqliteTable("produto_apresentacao", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  produtoId: integer("produto_id").notNull().references(() => produto.id),
+  nome: text("nome").notNull(),
+  unidade: text("unidade", { enum: unidadesApresentacao }).notNull(),
+  tipoSaldo: text("tipo_saldo", { enum: tiposSaldoEstoque }).notNull(),
+  // Unidades por caixa; mililitros por litro ou dose; 1 para unidade/ml.
+  fatorBase: integer("fator_base").notNull(),
+  ativo: integer("ativo", { mode: "boolean" }).notNull().default(true),
+  createdAt: integer("created_at", { mode: "timestamp" }).notNull().default(sql`(unixepoch())`),
+}, (table) => ({
+  idx_produto: index("idx_apresentacao_produto").on(table.produtoId),
+  fator_positivo: check("ck_apresentacao_fator_positivo", sql`${table.fatorBase} > 0`),
+}));
+
+export const fichaTecnicaItem = sqliteTable("ficha_tecnica_item", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  produtoPreparadoId: integer("produto_preparado_id").notNull().references(() => produto.id),
+  ingredienteId: integer("ingrediente_id").notNull().references(() => produto.id),
+  quantidadeMl: integer("quantidade_ml").notNull(),
+  createdAt: integer("created_at", { mode: "timestamp" }).notNull().default(sql`(unixepoch())`),
+}, (table) => ({
+  uq_item: uniqueIndex("uq_ficha_preparado_ingrediente").on(table.produtoPreparadoId, table.ingredienteId),
+  quantidade_positiva: check("ck_ficha_quantidade_positiva", sql`${table.quantidadeMl} > 0`),
+}));
+
+export const movimentoEstoque = sqliteTable("movimento_estoque", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  produtoId: integer("produto_id").notNull().references(() => produto.id),
+  tipoSaldo: text("tipo_saldo", { enum: tiposSaldoEstoque }).notNull(),
+  quantidadeBase: integer("quantidade_base").notNull(),
+  tipoMovimento: text("tipo_movimento", { enum: tiposMovimentoEstoque }).notNull(),
+  origemTipo: text("origem_tipo"),
+  origemId: integer("origem_id"),
+  movimentoEstornadoId: integer("movimento_estornado_id").references((): AnySQLiteColumn => movimentoEstoque.id),
+  observacao: text("observacao"),
+  createdAt: integer("created_at", { mode: "timestamp" }).notNull().default(sql`(unixepoch())`),
+}, (table) => ({
+  idx_saldo: index("idx_movimento_produto_saldo").on(table.produtoId, table.tipoSaldo),
+  idx_origem: index("idx_movimento_origem").on(table.origemTipo, table.origemId),
+  quantidade_nao_zero: check("ck_movimento_quantidade_nao_zero", sql`${table.quantidadeBase} <> 0`),
+}));
+
+// ─── Caixa, consumo, comandas e rateio ───────────────────────────────────────
+
+export const caixaSessao = sqliteTable("caixa_sessao", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  dataOperacional: text("data_operacional").notNull().unique(),
+  status: text("status", { enum: statusCaixa }).notNull().default("aberto"),
+  fundoInicialCentavos: integer("fundo_inicial_centavos").notNull(),
+  totalDinheiroCentavos: integer("total_dinheiro_centavos").notNull().default(0),
+  totalPixCentavos: integer("total_pix_centavos").notNull().default(0),
+  totalCartaoCentavos: integer("total_cartao_centavos").notNull().default(0),
+  valorEsperadoDinheiroCentavos: integer("valor_esperado_dinheiro_centavos"),
+  valorContadoCentavos: integer("valor_contado_centavos"),
+  diferencaCentavos: integer("diferenca_centavos"),
+  observacaoFechamento: text("observacao_fechamento"),
+  abertaAt: integer("aberta_at", { mode: "timestamp" }).notNull().default(sql`(unixepoch())`),
+  fechadaAt: integer("fechada_at", { mode: "timestamp" }),
+});
+
+export const consumo = sqliteTable("consumo", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  caixaId: integer("caixa_id").notNull().references(() => caixaSessao.id),
+  idempotencyKey: text("idempotency_key").notNull().unique(),
+  status: text("status", { enum: statusConsumo }).notNull().default("concluido"),
+  totalBrutoCentavos: integer("total_bruto_centavos").notNull(),
+  descontoCentavos: integer("desconto_centavos").notNull().default(0),
+  totalFinalCentavos: integer("total_final_centavos").notNull(),
+  createdAt: integer("created_at", { mode: "timestamp" }).notNull().default(sql`(unixepoch())`),
+  estornadoAt: integer("estornado_at", { mode: "timestamp" }),
+}, (table) => ({
+  idx_caixa: index("idx_consumo_caixa").on(table.caixaId),
+}));
+
+export const consumoItem = sqliteTable("consumo_item", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  consumoId: integer("consumo_id").notNull().references(() => consumo.id),
+  produtoId: integer("produto_id").notNull().references(() => produto.id),
+  apresentacaoId: integer("apresentacao_id").references(() => produtoApresentacao.id),
+  nomeProduto: text("nome_produto").notNull(),
+  quantidade: integer("quantidade").notNull(),
+  precoUnitarioCentavos: integer("preco_unitario_centavos").notNull(),
+  subtotalCentavos: integer("subtotal_centavos").notNull(),
+  createdAt: integer("created_at", { mode: "timestamp" }).notNull().default(sql`(unixepoch())`),
+}, (table) => ({
+  idx_consumo: index("idx_consumo_item_consumo").on(table.consumoId),
+  quantidade_positiva: check("ck_consumo_item_quantidade_positiva", sql`${table.quantidade} > 0`),
+}));
+
+export const consumoItemIngrediente = sqliteTable("consumo_item_ingrediente", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  consumoItemId: integer("consumo_item_id").notNull().references(() => consumoItem.id),
+  ingredienteId: integer("ingrediente_id").notNull().references(() => produto.id),
+  nomeIngrediente: text("nome_ingrediente").notNull(),
+  quantidadeMl: integer("quantidade_ml").notNull(),
+  createdAt: integer("created_at", { mode: "timestamp" }).notNull().default(sql`(unixepoch())`),
+}, (table) => ({
+  quantidade_positiva: check("ck_consumo_ingrediente_quantidade_positiva", sql`${table.quantidadeMl} > 0`),
+}));
+
+export const comandaLancamento = sqliteTable("comanda_lancamento", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  comandaId: integer("comanda_id").notNull().references(() => comanda.id),
+  tipo: text("tipo", { enum: tiposLancamentoComanda }).notNull(),
+  valorCentavos: integer("valor_centavos").notNull(),
+  descricao: text("descricao").notNull(),
+  origemTipo: text("origem_tipo").notNull(),
+  origemId: integer("origem_id"),
+  estornaLancamentoId: integer("estorna_lancamento_id").references((): AnySQLiteColumn => comandaLancamento.id),
+  createdAt: integer("created_at", { mode: "timestamp" }).notNull().default(sql`(unixepoch())`),
+}, (table) => ({
+  idx_comanda: index("idx_lancamento_comanda").on(table.comandaId),
+  valor_positivo: check("ck_lancamento_valor_positivo", sql`${table.valorCentavos} > 0`),
+}));
+
+export const rateio = sqliteTable("rateio", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  consumoItemId: integer("consumo_item_id").notNull().references(() => consumoItem.id),
+  destino: text("destino", { enum: destinosRateio }).notNull(),
+  valorCentavos: integer("valor_centavos").notNull(),
+  comandaId: integer("comanda_id").references(() => comanda.id),
+  comandaLancamentoId: integer("comanda_lancamento_id").references(() => comandaLancamento.id),
+  createdAt: integer("created_at", { mode: "timestamp" }).notNull().default(sql`(unixepoch())`),
+}, (table) => ({
+  idx_item: index("idx_rateio_item").on(table.consumoItemId),
+  valor_positivo: check("ck_rateio_valor_positivo", sql`${table.valorCentavos} > 0`),
+}));
+
+// ─── Recebimentos, compras e despesas ───────────────────────────────────────
+
+export const recebimento = sqliteTable("recebimento", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  caixaId: integer("caixa_id").notNull().references(() => caixaSessao.id),
+  comandaId: integer("comanda_id").references(() => comanda.id),
+  consumoId: integer("consumo_id").references(() => consumo.id),
+  idempotencyKey: text("idempotency_key").notNull().unique(),
+  totalCentavos: integer("total_centavos").notNull(),
+  valorRecebidoDinheiroCentavos: integer("valor_recebido_dinheiro_centavos"),
+  trocoCentavos: integer("troco_centavos"),
+  status: text("status", { enum: statusRecebimento }).notNull().default("confirmado"),
+  createdAt: integer("created_at", { mode: "timestamp" }).notNull().default(sql`(unixepoch())`),
+  estornadoAt: integer("estornado_at", { mode: "timestamp" }),
+}, (table) => ({
+  idx_caixa: index("idx_recebimento_caixa").on(table.caixaId),
+}));
+
+export const recebimentoParcela = sqliteTable("recebimento_parcela", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  recebimentoId: integer("recebimento_id").notNull().references(() => recebimento.id),
+  formaPagamento: text("forma_pagamento", { enum: formasPagamento }).notNull(),
+  valorCentavos: integer("valor_centavos").notNull(),
+}, (table) => ({
+  valor_positivo: check("ck_recebimento_parcela_valor_positivo", sql`${table.valorCentavos} > 0`),
+}));
+
+export const compraEstoque = sqliteTable("compra_estoque", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  data: text("data").notNull(),
+  custoTotalCentavos: integer("custo_total_centavos").notNull(),
+  observacao: text("observacao"),
+  createdAt: integer("created_at", { mode: "timestamp" }).notNull().default(sql`(unixepoch())`),
+});
+
+export const compraEstoqueItem = sqliteTable("compra_estoque_item", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  compraId: integer("compra_id").notNull().references(() => compraEstoque.id),
+  produtoId: integer("produto_id").notNull().references(() => produto.id),
+  apresentacaoId: integer("apresentacao_id").notNull().references(() => produtoApresentacao.id),
+  quantidade: integer("quantidade").notNull(),
+  quantidadeBase: integer("quantidade_base").notNull(),
+}, (table) => ({
+  quantidade_positiva: check("ck_compra_item_quantidade_positiva", sql`${table.quantidade} > 0`),
+  base_positiva: check("ck_compra_item_base_positiva", sql`${table.quantidadeBase} > 0`),
+}));
+
+export const despesa = sqliteTable("despesa", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  descricao: text("descricao").notNull(),
+  categoria: text("categoria").notNull(),
+  valorCentavos: integer("valor_centavos").notNull(),
+  data: text("data").notNull(),
+  createdAt: integer("created_at", { mode: "timestamp" }).notNull().default(sql`(unixepoch())`),
+}, (table) => ({
+  valor_positivo: check("ck_despesa_valor_positivo", sql`${table.valorCentavos} > 0`),
+}));
+
 // ─── Types ───────────────────────────────────────────────────────────────────
 
 export type Produto = typeof produto.$inferSelect;
@@ -190,3 +412,33 @@ export type NovoVendaItem = typeof vendaItem.$inferInsert;
 export type Promocao = typeof promocao.$inferSelect;
 export type NovaPromocao = typeof promocao.$inferInsert;
 export type PromocaoProduto = typeof promocaoProduto.$inferSelect;
+export type Cliente = typeof cliente.$inferSelect;
+export type NovoCliente = typeof cliente.$inferInsert;
+export type ProdutoApresentacao = typeof produtoApresentacao.$inferSelect;
+export type NovaProdutoApresentacao = typeof produtoApresentacao.$inferInsert;
+export type FichaTecnicaItem = typeof fichaTecnicaItem.$inferSelect;
+export type NovoFichaTecnicaItem = typeof fichaTecnicaItem.$inferInsert;
+export type MovimentoEstoque = typeof movimentoEstoque.$inferSelect;
+export type NovoMovimentoEstoque = typeof movimentoEstoque.$inferInsert;
+export type CaixaSessao = typeof caixaSessao.$inferSelect;
+export type NovaCaixaSessao = typeof caixaSessao.$inferInsert;
+export type Consumo = typeof consumo.$inferSelect;
+export type NovoConsumo = typeof consumo.$inferInsert;
+export type ConsumoItem = typeof consumoItem.$inferSelect;
+export type NovoConsumoItem = typeof consumoItem.$inferInsert;
+export type ConsumoItemIngrediente = typeof consumoItemIngrediente.$inferSelect;
+export type NovoConsumoItemIngrediente = typeof consumoItemIngrediente.$inferInsert;
+export type ComandaLancamento = typeof comandaLancamento.$inferSelect;
+export type NovoComandaLancamento = typeof comandaLancamento.$inferInsert;
+export type Rateio = typeof rateio.$inferSelect;
+export type NovoRateio = typeof rateio.$inferInsert;
+export type Recebimento = typeof recebimento.$inferSelect;
+export type NovoRecebimento = typeof recebimento.$inferInsert;
+export type RecebimentoParcela = typeof recebimentoParcela.$inferSelect;
+export type NovoRecebimentoParcela = typeof recebimentoParcela.$inferInsert;
+export type CompraEstoque = typeof compraEstoque.$inferSelect;
+export type NovaCompraEstoque = typeof compraEstoque.$inferInsert;
+export type CompraEstoqueItem = typeof compraEstoqueItem.$inferSelect;
+export type NovoCompraEstoqueItem = typeof compraEstoqueItem.$inferInsert;
+export type Despesa = typeof despesa.$inferSelect;
+export type NovaDespesa = typeof despesa.$inferInsert;
