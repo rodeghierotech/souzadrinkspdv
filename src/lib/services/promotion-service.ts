@@ -43,6 +43,9 @@ export function isPromocaoValida(
   // Se não tem restrição de horário, a promoção é válida o dia todo
   if (!promo.horaInicio || !promo.horaFim) return true;
 
+  // Janelas que atravessam a meia-noite ainda não fazem parte do contrato.
+  if (promo.horaInicio > promo.horaFim) return false;
+
   // Verificar horário
   const horaAtual = formatTimeLocal(agora);
   return horaAtual >= promo.horaInicio && horaAtual <= promo.horaFim;
@@ -107,17 +110,26 @@ export function melhorPromocaoPara(
 
 // ─── Helpers de formatação de data/hora local ─────────────────────────────────
 
-/** Retorna "YYYY-MM-DD" no fuso local da máquina */
-export function formatDateLocal(d: Date): string {
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, "0");
-  const day = String(d.getDate()).padStart(2, "0");
-  return `${y}-${m}-${day}`;
+const FUSO_OPERACIONAL = "America/Sao_Paulo";
+
+function partesNoFuso(d: Date, campos: Intl.DateTimeFormatOptions) {
+  return Object.fromEntries(
+    new Intl.DateTimeFormat("en-US", {
+      timeZone: FUSO_OPERACIONAL,
+      hourCycle: "h23",
+      ...campos,
+    }).formatToParts(d).map((parte) => [parte.type, parte.value])
+  );
 }
 
-/** Retorna "HH:MM" no fuso local da máquina */
+/** Retorna "YYYY-MM-DD" no fuso operacional de São Paulo. */
+export function formatDateLocal(d: Date): string {
+  const partes = partesNoFuso(d, { year: "numeric", month: "2-digit", day: "2-digit" });
+  return `${partes.year}-${partes.month}-${partes.day}`;
+}
+
+/** Retorna "HH:MM" no fuso operacional de São Paulo. */
 export function formatTimeLocal(d: Date): string {
-  const h = String(d.getHours()).padStart(2, "0");
-  const min = String(d.getMinutes()).padStart(2, "0");
-  return `${h}:${min}`;
+  const partes = partesNoFuso(d, { hour: "2-digit", minute: "2-digit" });
+  return `${partes.hour}:${partes.minute}`;
 }

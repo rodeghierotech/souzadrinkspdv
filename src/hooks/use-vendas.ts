@@ -11,6 +11,8 @@ export interface VendaItemPayload {
 }
 
 export interface VendaPayload {
+  /** Opcional para consumidores legados; a venda rápida interna sempre envia. */
+  idempotencyKey?: string;
   itens: VendaItemPayload[];
   formaPagamento: FormaPagamento;
   valorRecebido?: number;

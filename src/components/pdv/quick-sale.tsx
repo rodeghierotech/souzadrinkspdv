@@ -8,6 +8,7 @@ import {
   type CartItem,
   type VendaAPI,
   type DescontoState,
+  type VendaPayload,
 } from "@/hooks/use-vendas";
 import {
   usePromocoesAtivas,
@@ -35,6 +36,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import type { ProdutoAPI } from "@/types";
+import { prepararTentativaVenda, type TentativaVenda } from "@/lib/sales-request";
 
 // ─── Constantes ───────────────────────────────────────────────────────────────
 
@@ -71,6 +73,7 @@ export function QuickSale() {
   const [lastAdded, setLastAdded] = useState<number | null>(null);
   const [receiptVenda, setReceiptVenda] = useState<VendaAPI | null>(null);
   const [showReceipt, setShowReceipt] = useState(false);
+  const tentativaRef = useRef<TentativaVenda<VendaPayload> | null>(null);
 
   // ── Mobile: tab ativo ──
   // "produtos" = grid de produtos, "carrinho" = sacola + pagamento
@@ -117,7 +120,12 @@ export function QuickSale() {
 
   // ── Ações do carrinho ──────────────────────────────────────────────────────
 
+  const invalidarTentativa = useCallback(() => {
+    tentativaRef.current = null;
+  }, []);
+
   const addToCart = useCallback((produto: ProdutoAPI) => {
+    invalidarTentativa();
     const promo = melhorPromocaoPara(produto.id, produto.preco, promocoesAtivas);
     const precoComPromocao = promo
       ? aplicarPromocao(produto.preco, promo).precoFinal
@@ -150,31 +158,35 @@ export function QuickSale() {
 
     setLastAdded(produto.id);
     setTimeout(() => setLastAdded((p) => (p === produto.id ? null : p)), 600);
-  }, [promocoesAtivas]);
+  }, [invalidarTentativa, promocoesAtivas]);
 
   const increaseQty = useCallback((produtoId: number) => {
+    invalidarTentativa();
     setCart((prev) =>
       prev.map((i) => i.produtoId === produtoId ? { ...i, quantidade: i.quantidade + 1 } : i)
     );
-  }, []);
+  }, [invalidarTentativa]);
 
   const decreaseQty = useCallback((produtoId: number) => {
+    invalidarTentativa();
     setCart((prev) =>
       prev.map((i) => i.produtoId === produtoId ? { ...i, quantidade: i.quantidade - 1 } : i)
          .filter((i) => i.quantidade > 0)
     );
-  }, []);
+  }, [invalidarTentativa]);
 
   const removeFromCart = useCallback((produtoId: number) => {
+    invalidarTentativa();
     setCart((prev) => prev.filter((i) => i.produtoId !== produtoId));
-  }, []);
+  }, [invalidarTentativa]);
 
   const clearCart = useCallback(() => {
+    invalidarTentativa();
     setCart([]);
     setDesconto(null);
     setValorRecebidoRaw("");
     setFormaPagamento("dinheiro");
-  }, []);
+  }, [invalidarTentativa]);
 
   // ── Barcode ────────────────────────────────────────────────────────────────
   useBarcodeScanner({
@@ -198,14 +210,17 @@ export function QuickSale() {
   const handleFinalizar = async () => {
     if (!podeFinalizar) return;
     try {
-      const payload = {
+      const payload: VendaPayload = {
         itens: cart.map((i) => ({ produtoId: i.produtoId, quantidade: i.quantidade })),
         formaPagamento,
         ...(formaPagamento === "dinheiro" && !isNaN(valorRecebido) ? { valorRecebido } : {}),
         ...(desconto?.tipo === "valor" ? { descontoValor: parseFloat(desconto.valor) } : {}),
         ...(desconto?.tipo === "percentual" ? { descontoPercentual: parseFloat(desconto.valor) } : {}),
       };
-      const vendaSalva = await finalizarMutation.mutateAsync(payload);
+      const tentativa = prepararTentativaVenda(payload, tentativaRef.current);
+      tentativaRef.current = tentativa;
+      const vendaSalva = await finalizarMutation.mutateAsync(tentativa.variaveis);
+      tentativaRef.current = null;
       setReceiptVenda(vendaSalva);
       setShowReceipt(true);
       clearCart();
@@ -481,7 +496,7 @@ export function QuickSale() {
               </div>
               <div className="flex gap-1">
                 <button onClick={() => setShowDiscountModal(true)} className="text-text-muted hover:text-text-primary text-xs px-1.5 py-0.5 rounded">Editar</button>
-                <button onClick={() => setDesconto(null)} className="text-danger/60 hover:text-danger"><X className="w-3.5 h-3.5" /></button>
+                <button onClick={() => { invalidarTentativa(); setDesconto(null); }} className="text-danger/60 hover:text-danger"><X className="w-3.5 h-3.5" /></button>
               </div>
             </div>
           ) : (
@@ -502,7 +517,7 @@ export function QuickSale() {
             {FORMAS.map(({ value, label, icon: Icon }) => (
               <button
                 key={value}
-                onClick={() => { setFormaPagamento(value); setValorRecebidoRaw(""); }}
+                onClick={() => { invalidarTentativa(); setFormaPagamento(value); setValorRecebidoRaw(""); }}
                 className={cn(
                   "flex flex-col items-center gap-1 py-2.5 rounded-lg border text-xs font-medium transition-all",
                   formaPagamento === value
@@ -534,7 +549,7 @@ export function QuickSale() {
                   className={cn("pl-9 h-11 font-mono text-base", valorInsuficiente && "border-danger/50")}
                   placeholder="0,00"
                   value={valorRecebidoRaw}
-                  onChange={(e) => setValorRecebidoRaw(e.target.value)}
+                  onChange={(e) => { invalidarTentativa(); setValorRecebidoRaw(e.target.value); }}
                 />
               </div>
             </div>
@@ -674,8 +689,8 @@ export function QuickSale() {
         open={showDiscountModal}
         subtotal={subtotal}
         current={desconto}
-        onApply={setDesconto}
-        onRemove={() => setDesconto(null)}
+        onApply={(novoDesconto) => { invalidarTentativa(); setDesconto(novoDesconto); }}
+        onRemove={() => { invalidarTentativa(); setDesconto(null); }}
         onClose={() => setShowDiscountModal(false)}
       />
       <ReceiptModal
