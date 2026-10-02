@@ -60,6 +60,7 @@ export function ProdutoTable({ produtos, onEdit }: ProdutoTableProps) {
             <th className="text-left py-3 px-4 text-text-muted font-medium text-xs uppercase tracking-wide">
               Categoria
             </th>
+            <th className="text-left py-3 px-4 text-text-muted font-medium text-xs uppercase tracking-wide">Marca / estoque</th>
             <th className="text-left py-3 px-4 text-text-muted font-medium text-xs uppercase tracking-wide">
               Cód. Barras
             </th>
@@ -88,6 +89,7 @@ export function ProdutoTable({ produtos, onEdit }: ProdutoTableProps) {
                   {getCategoriaLabel(produto.categoria)}
                 </span>
               </td>
+              <td className="py-3 px-4 text-xs text-text-secondary"><span className="block">{produto.marca || "—"}</span><span className="text-text-muted">{{ sem_controle: "Sem controle", unidade: "Unidade", liquido: "Líquido", preparado: "Preparado" }[produto.tipoEstoque]}</span></td>
               <td className="py-3 px-4">
                 {produto.codigoBarras ? (
                   <span className="font-mono text-text-secondary text-xs bg-surface px-2 py-1 rounded">

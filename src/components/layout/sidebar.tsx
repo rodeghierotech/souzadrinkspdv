@@ -16,6 +16,7 @@ import {
   Zap,
   Tag,
   History,
+  Boxes,
 } from "lucide-react";
 
 interface SidebarProps {
@@ -28,6 +29,7 @@ const navItems = [
   { href: "/historico",  label: "Histórico",     icon: History,      description: "Comandas + filtro",exact: false },
   { href: "/promocoes",  label: "Promoções",     icon: Tag,          description: "Descontos auto",   exact: false },
   { href: "/produtos",   label: "Produtos",      icon: Package,      description: "Cadastro",         exact: false },
+  { href: "/estoque",    label: "Estoque",       icon: Boxes,        description: "Saldos e entradas", exact: false },
 ];
 
 export function Sidebar({ user }: SidebarProps) {

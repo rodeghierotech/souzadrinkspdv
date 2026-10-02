@@ -1,16 +1,27 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
-import { produto } from "@/db/schema";
-import { eq, like, and, desc, or } from "drizzle-orm";
+import { produto, produtoApresentacao, tiposEstoque, unidadesApresentacao } from "@/db/schema";
+import { eq, like, and, desc, or, inArray } from "drizzle-orm";
 import { z } from "zod";
 import { auth } from "@/lib/auth";
 import { headers } from "next/headers";
+import { validarCadastroEstoque } from "@/lib/services/catalog-validation";
 
 const produtoSchema = z.object({
   nome: z.string().min(2, "Nome deve ter ao menos 2 caracteres"),
   preco: z.number().positive("Preço deve ser positivo"),
   codigoBarras: z.string().optional().nullable(),
   categoria: z.enum(["cerveja", "copao", "combo", "bebida", "outro"]),
+  marca: z.string().optional().nullable(),
+  tipoEstoque: z.enum(tiposEstoque).default("sem_controle"),
+  conteudoEmbalagemMl: z.number().int().positive().optional().nullable(),
+  volumeDoseMl: z.number().int().positive().optional().nullable(),
+  apresentacoes: z.array(z.object({
+    nome: z.string().trim().min(1),
+    unidade: z.enum(unidadesApresentacao),
+    fatorBase: z.number().int().positive(),
+    ativo: z.boolean().default(true),
+  })).optional(),
 });
 
 async function checkAuth() {
@@ -29,12 +40,6 @@ export async function GET(request: NextRequest) {
     const barcode = searchParams.get("barcode");
     const ativo = searchParams.get("ativo") !== "false";
 
-    let query = db
-      .select()
-      .from(produto)
-      .orderBy(desc(produto.createdAt))
-      .$dynamic();
-
     const conditions = [eq(produto.ativo, ativo)];
 
     if (barcode) {
@@ -43,7 +48,9 @@ export async function GET(request: NextRequest) {
         .from(produto)
         .where(eq(produto.codigoBarras, barcode))
         .limit(1);
-      return NextResponse.json({ data: found[0] || null });
+      if (!found[0]) return NextResponse.json({ data: null });
+      const apresentacoes = await db.select().from(produtoApresentacao).where(eq(produtoApresentacao.produtoId, found[0].id));
+      return NextResponse.json({ data: { ...found[0], apresentacoes } });
     }
 
     if (search) {
@@ -65,7 +72,8 @@ export async function GET(request: NextRequest) {
       .where(and(...conditions))
       .orderBy(desc(produto.createdAt));
 
-    return NextResponse.json({ data: produtos });
+    const apresentacoes = produtos.length ? await db.select().from(produtoApresentacao).where(inArray(produtoApresentacao.produtoId, produtos.map((p) => p.id))) : [];
+    return NextResponse.json({ data: produtos.map((p) => ({ ...p, apresentacoes: apresentacoes.filter((a) => a.produtoId === p.id) })) });
   } catch (error) {
     if (error instanceof Error && error.message === "Unauthorized") {
       return NextResponse.json({ error: "Não autorizado" }, { status: 401 });
@@ -89,19 +97,17 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const { nome, preco, codigoBarras, categoria } = parsed.data;
-
-    const [novo] = await db
-      .insert(produto)
-      .values({
-        nome,
-        preco,
-        codigoBarras: codigoBarras || null,
-        categoria,
-        ativo: true,
-      })
-      .returning();
-
+    const { nome, preco, codigoBarras, categoria, marca, tipoEstoque, conteudoEmbalagemMl, volumeDoseMl, apresentacoes = [] } = parsed.data;
+    try {
+      validarCadastroEstoque({ tipoEstoque, conteudoEmbalagemMl: conteudoEmbalagemMl ?? null, volumeDoseMl: volumeDoseMl ?? null, apresentacoes });
+    } catch (error) {
+      return NextResponse.json({ error: (error as Error).message }, { status: 400 });
+    }
+    const novo = db.transaction((tx) => {
+      const [criado] = tx.insert(produto).values({ nome, preco, codigoBarras: codigoBarras || null, categoria, marca: marca?.trim() || null, tipoEstoque, conteudoEmbalagemMl: conteudoEmbalagemMl ?? null, volumeDoseMl: volumeDoseMl ?? null, ativo: true }).returning().all();
+      const registros = apresentacoes.length ? tx.insert(produtoApresentacao).values(apresentacoes.map((a) => ({ produtoId: criado.id, nome: a.nome, unidade: a.unidade, tipoSaldo: ["ml", "litro", "dose"].includes(a.unidade) ? "volume_aberto_ml" as const : "unidades_fechadas" as const, fatorBase: a.fatorBase, ativo: a.ativo }))).returning().all() : [];
+      return { ...criado, apresentacoes: registros };
+    });
     return NextResponse.json({ data: novo }, { status: 201 });
   } catch (error) {
     if (error instanceof Error && error.message === "Unauthorized") {

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { LayoutGrid, Zap, History, Package } from "lucide-react";
+import { LayoutGrid, Zap, History, Package, Boxes } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 const ITEMS = [
@@ -10,6 +10,7 @@ const ITEMS = [
   { href: "/pdv/rapido", label: "Rápido",   icon: Zap,        exact: false },
   { href: "/historico",  label: "Histórico",icon: History,    exact: false },
   { href: "/produtos",   label: "Produtos", icon: Package,    exact: false },
+  { href: "/estoque",    label: "Estoque",  icon: Boxes,      exact: false },
 ];
 
 /**

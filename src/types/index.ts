@@ -59,6 +59,18 @@ export interface ProdutoAPI {
   ativo: boolean;
   createdAt: DateISO;
   updatedAt: DateISO;
+  apresentacoes?: ProdutoApresentacaoAPI[];
+}
+
+export interface ProdutoApresentacaoAPI {
+  id: number;
+  produtoId: number;
+  nome: string;
+  unidade: UnidadeApresentacao;
+  tipoSaldo: TipoSaldoEstoque;
+  fatorBase: number;
+  ativo: boolean;
+  createdAt: DateISO;
 }
 
 export interface ComandaItemAPI {
@@ -96,6 +108,7 @@ export interface ProdutoInput {
   tipoEstoque?: TipoEstoque;
   conteudoEmbalagemMl?: number | null;
   volumeDoseMl?: number | null;
+  apresentacoes?: { id?: number; nome: string; unidade: UnidadeApresentacao; fatorBase: number; ativo: boolean }[];
 }
 
 export interface ComandaItemInput {

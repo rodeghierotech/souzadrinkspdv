@@ -1,0 +1,58 @@
+import type { TipoEstoque, TipoSaldoEstoque, UnidadeApresentacao } from "../../db/schema";
+import { converterApresentacao } from "../domain/inventory";
+
+export type ApresentacaoCadastro = {
+  id?: number;
+  nome: string;
+  unidade: UnidadeApresentacao;
+  fatorBase: number;
+  ativo: boolean;
+};
+
+export function validarCadastroEstoque(input: {
+  tipoEstoque: TipoEstoque;
+  conteudoEmbalagemMl: number | null;
+  volumeDoseMl: number | null;
+  apresentacoes: ApresentacaoCadastro[];
+}) {
+  if (input.tipoEstoque === "liquido" && (!Number.isSafeInteger(input.conteudoEmbalagemMl) || (input.conteudoEmbalagemMl ?? 0) <= 0)) {
+    throw new Error("Produto líquido exige conteúdo da embalagem em ml.");
+  }
+  if (input.volumeDoseMl !== null && (!Number.isSafeInteger(input.volumeDoseMl) || input.volumeDoseMl <= 0)) {
+    throw new Error("Volume da dose deve ser um inteiro positivo em ml.");
+  }
+  const nomes = new Set<string>();
+  for (const apresentacao of input.apresentacoes) {
+    if (!apresentacao.nome.trim()) throw new Error("Nome da apresentação é obrigatório.");
+    const nome = apresentacao.nome.trim().toLocaleLowerCase("pt-BR");
+    if (nomes.has(nome)) throw new Error("Apresentação repetida.");
+    nomes.add(nome);
+    const tipoSaldo: TipoSaldoEstoque = ["ml", "litro", "dose"].includes(apresentacao.unidade) ? "volume_aberto_ml" : "unidades_fechadas";
+    if (input.tipoEstoque !== "liquido" && tipoSaldo === "volume_aberto_ml") throw new Error("Apenas produto líquido aceita apresentação em volume.");
+    converterApresentacao({ unidade: apresentacao.unidade, tipoSaldo, fatorBase: apresentacao.fatorBase }, 1);
+    if (apresentacao.unidade === "dose" && apresentacao.ativo && input.volumeDoseMl !== apresentacao.fatorBase) {
+      throw new Error("Dose ativa exige volume de dose igual ao fator de conversão.");
+    }
+  }
+  return input;
+}
+
+export type ItemFichaCadastro = { ingredienteId: number; quantidadeMl: number };
+
+export function validarFichaTecnica(
+  produtoPreparadoId: number,
+  itens: ItemFichaCadastro[],
+  tiposProdutos: ReadonlyMap<number, string>,
+) {
+  if (tiposProdutos.get(produtoPreparadoId) !== "preparado") throw new Error("Ficha técnica exige produto preparado.");
+  const vistos = new Set<number>();
+  for (const item of itens) {
+    if (!Number.isSafeInteger(item.ingredienteId) || item.ingredienteId <= 0) throw new Error("Ingrediente inválido.");
+    if (item.ingredienteId === produtoPreparadoId) throw new Error("Produto não pode usar a si próprio como ingrediente.");
+    if (vistos.has(item.ingredienteId)) throw new Error("Ingrediente repetido na ficha técnica.");
+    vistos.add(item.ingredienteId);
+    if (tiposProdutos.get(item.ingredienteId) !== "liquido") throw new Error("Ingrediente da ficha deve ser produto líquido.");
+    if (!Number.isSafeInteger(item.quantidadeMl) || item.quantidadeMl <= 0) throw new Error("Quantidade em ml deve ser inteiro positivo.");
+  }
+  return itens;
+}

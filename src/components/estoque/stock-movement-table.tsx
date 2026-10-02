@@ -1,0 +1,8 @@
+import type { MovimentoAPI, SaldoProduto } from "@/hooks/use-estoque";
+
+const rotulos: Record<string, string> = { saldo_inicial: "Saldo inicial", compra: "Compra", venda: "Venda", abertura_embalagem: "Abertura", consumo_ficha: "Ficha técnica", estorno: "Estorno", ajuste: "Ajuste" };
+
+export function StockMovementTable({ movimentos, produtos }: { movimentos: MovimentoAPI[]; produtos: SaldoProduto[] }) {
+  const nomes = new Map(produtos.map((p) => [p.id, p.nome]));
+  return <div className="overflow-x-auto rounded-xl border border-border bg-surface-elevated"><table className="w-full text-sm"><thead><tr className="border-b border-border text-left text-xs text-text-muted"><th className="p-3">Data</th><th className="p-3">Produto</th><th className="p-3">Origem</th><th className="p-3">Saldo</th><th className="p-3 text-right">Variação</th><th className="p-3">Observação</th></tr></thead><tbody className="divide-y divide-border">{movimentos.map((m) => <tr key={m.id}><td className="p-3 whitespace-nowrap">{new Date(m.createdAt).toLocaleString("pt-BR")}</td><td className="p-3">{nomes.get(m.produtoId) || `#${m.produtoId}`}</td><td className="p-3">{rotulos[m.tipoMovimento] || m.tipoMovimento}</td><td className="p-3">{m.tipoSaldo === "volume_aberto_ml" ? "Aberto (ml)" : "Fechado (un.)"}</td><td className={`p-3 text-right font-mono ${m.quantidadeBase < 0 ? "text-danger" : "text-gold"}`}>{m.quantidadeBase > 0 ? "+" : ""}{m.quantidadeBase}</td><td className="p-3 text-text-muted">{m.observacao || "—"}</td></tr>)}</tbody></table>{!movimentos.length && <p className="p-6 text-center text-text-muted text-sm">Nenhum movimento no período.</p>}</div>;
+}

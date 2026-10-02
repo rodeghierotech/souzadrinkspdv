@@ -1,0 +1,45 @@
+"use client";
+
+import { useState, type FormEvent } from "react";
+import { toast } from "sonner";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { useRegistrarEntrada } from "@/hooks/use-estoque";
+import type { ProdutoAPI } from "@/types";
+
+function hojeLocal() { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; }
+
+export function StockEntryForm({ produtos }: { produtos: ProdutoAPI[] }) {
+  const [tipo, setTipo] = useState<"saldo_inicial" | "compra">("saldo_inicial");
+  const [produtoId, setProdutoId] = useState(0);
+  const [apresentacaoId, setApresentacaoId] = useState(0);
+  const [quantidade, setQuantidade] = useState(1);
+  const [custo, setCusto] = useState("");
+  const [data, setData] = useState(hojeLocal);
+  const [observacao, setObservacao] = useState("");
+  const mutation = useRegistrarEntrada();
+  const selecionado = produtos.find((p) => p.id === produtoId);
+  const apresentacoes = (selecionado?.apresentacoes ?? []).filter((a) => a.ativo);
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    try {
+      const item = { produtoId, apresentacaoId, quantidade };
+      if (tipo === "compra") await mutation.mutateAsync({ tipo, data, custoTotalCentavos: Math.round(Number(custo) * 100), observacao, itens: [item] });
+      else await mutation.mutateAsync({ tipo, ...item, observacao });
+      toast.success(tipo === "compra" ? "Compra e estoque registrados" : "Saldo inicial registrado");
+      setQuantidade(1); setCusto(""); setObservacao("");
+    } catch (error) { toast.error(error instanceof Error ? error.message : "Erro na entrada"); }
+  };
+  return <form onSubmit={submit} className="rounded-xl border border-border bg-surface-elevated p-4 space-y-3">
+    <h2 className="font-semibold text-sm">Entrada de estoque</h2>
+    <div className="flex gap-4 text-sm"><label><input type="radio" name="tipo-entrada" checked={tipo === "saldo_inicial"} onChange={() => setTipo("saldo_inicial")} /> Saldo inicial</label><label><input type="radio" name="tipo-entrada" checked={tipo === "compra"} onChange={() => setTipo("compra")} /> Compra</label></div>
+    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+      <select aria-label="Produto da entrada" required className="h-9 rounded-md border border-border bg-surface px-2 text-sm" value={produtoId || ""} onChange={(e) => { setProdutoId(Number(e.target.value)); setApresentacaoId(0); }}><option value="">Produto</option>{produtos.map((p) => <option key={p.id} value={p.id}>{p.nome}</option>)}</select>
+      <select aria-label="Apresentação da entrada" required className="h-9 rounded-md border border-border bg-surface px-2 text-sm" value={apresentacaoId || ""} onChange={(e) => setApresentacaoId(Number(e.target.value))}><option value="">Apresentação</option>{apresentacoes.map((a) => <option key={a.id} value={a.id}>{a.nome} ({a.fatorBase} {a.tipoSaldo === "volume_aberto_ml" ? "ml" : "un."})</option>)}</select>
+      <Input aria-label="Quantidade de apresentações" type="number" required min="1" step="1" value={quantidade} onChange={(e) => setQuantidade(Number(e.target.value))} />
+      {tipo === "compra" && <><Input aria-label="Data da compra" type="date" required value={data} onChange={(e) => setData(e.target.value)} /><Input aria-label="Custo total em reais" type="number" required min="0.01" step="0.01" placeholder="Custo total (R$)" value={custo} onChange={(e) => setCusto(e.target.value)} /></>}
+      <Input aria-label="Observação da entrada" placeholder="Observação opcional" value={observacao} onChange={(e) => setObservacao(e.target.value)} />
+    </div>
+    <Button type="submit" size="sm" disabled={mutation.isPending || !produtoId || !apresentacaoId}>Registrar {tipo === "compra" ? "compra" : "saldo inicial"}</Button>
+  </form>;
+}

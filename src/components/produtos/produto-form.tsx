@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
@@ -25,12 +25,18 @@ import { useCreateProduto, useUpdateProduto } from "@/hooks/use-produtos";
 import { toast } from "sonner";
 import type { ProdutoAPI as Produto } from "@/types";
 import { getCategoriaLabel } from "@/lib/utils";
+import { PresentationForm, type ApresentacaoFormValue } from "@/components/estoque/presentation-form";
+import { TechnicalSheetForm } from "@/components/estoque/technical-sheet-form";
 
 const schema = z.object({
   nome: z.string().min(2, "Mínimo 2 caracteres"),
   preco: z.coerce.number().positive("Preço deve ser positivo"),
   codigoBarras: z.string().optional().or(z.literal("")),
   categoria: z.enum(["cerveja", "copao", "combo", "bebida", "outro"]),
+  marca: z.string().optional(),
+  tipoEstoque: z.enum(["sem_controle", "unidade", "liquido", "preparado"]),
+  conteudoEmbalagemMl: z.number().int().positive().nullable(),
+  volumeDoseMl: z.number().int().positive().nullable(),
 });
 
 type FormValues = z.infer<typeof schema>;
@@ -53,6 +59,7 @@ export function ProdutoForm({
   const createMutation = useCreateProduto();
   const updateMutation = useUpdateProduto();
   const isEditing = !!produto;
+  const [apresentacoes, setApresentacoes] = useState<ApresentacaoFormValue[]>([]);
 
   const {
     register,
@@ -68,10 +75,23 @@ export function ProdutoForm({
       preco: 0,
       codigoBarras: "",
       categoria: "outro",
+      marca: "",
+      tipoEstoque: "sem_controle",
+      conteudoEmbalagemMl: null,
+      volumeDoseMl: null,
     },
   });
 
   const categoria = watch("categoria");
+  const tipoEstoque = watch("tipoEstoque");
+  const alterarTipoEstoque = (valor: FormValues["tipoEstoque"]) => {
+    setValue("tipoEstoque", valor);
+    setApresentacoes((atuais) => {
+      if (valor === "preparado" || valor === "sem_controle") return [];
+      const compativeis = valor === "unidade" ? atuais.filter((a) => a.unidade === "unidade" || a.unidade === "caixa") : atuais;
+      return compativeis.length ? compativeis : [{ nome: valor === "liquido" ? "Garrafa" : "Unidade", unidade: "unidade", fatorBase: 1, ativo: true }];
+    });
+  };
 
   useEffect(() => {
     if (open) {
@@ -81,14 +101,24 @@ export function ProdutoForm({
           preco: produto.preco,
           codigoBarras: produto.codigoBarras || "",
           categoria: produto.categoria,
+          marca: produto.marca || "",
+          tipoEstoque: produto.tipoEstoque,
+          conteudoEmbalagemMl: produto.conteudoEmbalagemMl,
+          volumeDoseMl: produto.volumeDoseMl,
         });
+        setApresentacoes((produto.apresentacoes ?? []).map((a) => ({ id: a.id, nome: a.nome, unidade: a.unidade, fatorBase: a.fatorBase, ativo: a.ativo })));
       } else {
         reset({
           nome: "",
           preco: 0,
           codigoBarras: defaultBarcode || "",
           categoria: "outro",
+          marca: "",
+          tipoEstoque: "sem_controle",
+          conteudoEmbalagemMl: null,
+          volumeDoseMl: null,
         });
+        setApresentacoes([]);
       }
     }
   }, [open, produto, defaultBarcode, reset]);
@@ -100,6 +130,11 @@ export function ProdutoForm({
         preco: values.preco,
         codigoBarras: values.codigoBarras || undefined,
         categoria: values.categoria,
+        marca: values.marca?.trim() || null,
+        tipoEstoque: values.tipoEstoque,
+        conteudoEmbalagemMl: values.tipoEstoque === "liquido" ? values.conteudoEmbalagemMl : null,
+        volumeDoseMl: values.tipoEstoque === "liquido" ? values.volumeDoseMl : null,
+        apresentacoes: values.tipoEstoque === "unidade" || values.tipoEstoque === "liquido" ? apresentacoes : [],
       };
 
       if (isEditing) {
@@ -124,7 +159,7 @@ export function ProdutoForm({
 
   return (
     <Dialog open={open} onOpenChange={(v) => !v && onClose()}>
-      <DialogContent className="max-w-md">
+      <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle className="gold-text" style={{ fontFamily: "'Playfair Display', serif" }}>
             {isEditing ? "Editar Produto" : "Novo Produto"}
@@ -195,6 +230,18 @@ export function ProdutoForm({
               Opcional. Permite adicionar por leitor.
             </p>
           </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div className="space-y-1.5"><Label htmlFor="marca">Marca</Label><Input id="marca" placeholder="Marca" {...register("marca")} /></div>
+            <div className="space-y-1.5"><Label>Controle de estoque</Label><Select value={tipoEstoque} onValueChange={(v) => alterarTipoEstoque(v as FormValues["tipoEstoque"])}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="sem_controle">Sem controle</SelectItem><SelectItem value="unidade">Unidade</SelectItem><SelectItem value="liquido">Líquido</SelectItem><SelectItem value="preparado">Preparado</SelectItem></SelectContent></Select></div>
+          </div>
+          {tipoEstoque === "liquido" && <div className="grid grid-cols-2 gap-3">
+            <div className="space-y-1.5"><Label htmlFor="conteudoEmbalagemMl">Embalagem (ml) *</Label><Input id="conteudoEmbalagemMl" type="number" min="1" step="1" {...register("conteudoEmbalagemMl", { setValueAs: (v) => v === "" ? null : Number(v) })} />{errors.conteudoEmbalagemMl && <p className="text-danger text-xs">{errors.conteudoEmbalagemMl.message}</p>}</div>
+            <div className="space-y-1.5"><Label htmlFor="volumeDoseMl">Dose (ml)</Label><Input id="volumeDoseMl" type="number" min="1" step="1" {...register("volumeDoseMl", { setValueAs: (v) => v === "" ? null : Number(v) })} />{errors.volumeDoseMl && <p className="text-danger text-xs">{errors.volumeDoseMl.message}</p>}</div>
+          </div>}
+          {tipoEstoque !== "sem_controle" && tipoEstoque !== "preparado" && <PresentationForm value={apresentacoes} onChange={setApresentacoes} liquido={tipoEstoque === "liquido"} />}
+          {tipoEstoque === "preparado" && produto && <TechnicalSheetForm produtoId={produto.id} />}
+          {tipoEstoque === "preparado" && !produto && <p className="text-xs text-text-muted">Salve o produto e abra a edição para cadastrar a ficha técnica.</p>}
 
           <DialogFooter className="gap-2 pt-2">
             <Button
