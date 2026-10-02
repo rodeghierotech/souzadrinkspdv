@@ -1,0 +1,40 @@
+"use client";
+
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+
+export type CaixaSessaoAPI = {
+  id: number; dataOperacional: string; status: "aberto" | "fechado"; fundoInicialCentavos: number;
+  totalDinheiroCentavos: number; totalPixCentavos: number; totalCartaoCentavos: number;
+  valorEsperadoDinheiroCentavos: number | null; valorContadoCentavos: number | null; diferencaCentavos: number | null;
+  observacaoFechamento: string | null; abertaAt: string; fechadaAt: string | null;
+};
+export type TotaisCaixaAPI = { totalDinheiroCentavos: number; totalPixCentavos: number; totalCartaoCentavos: number; valorEsperadoDinheiroCentavos: number };
+export type CaixaAtualAPI = { sessao: CaixaSessaoAPI; totais: TotaisCaixaAPI; dataOperacionalHoje: string; caixaAnteriorAberto: boolean } | null;
+
+export function formatarCentavos(valor: number) { return new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(valor / 100); }
+export function lerCentavos(texto: string) {
+  const valor = texto.trim().replace(",", ".");
+  if (!/^\d+(\.\d{1,2})?$/.test(valor)) throw new Error("Informe um valor em reais com até duas casas decimais.");
+  const [reais, centavos = ""] = valor.split(".");
+  const total = Number(reais) * 100 + Number(centavos.padEnd(2, "0"));
+  if (!Number.isSafeInteger(total)) throw new Error("Valor acima do limite permitido.");
+  return total;
+}
+
+async function requisitar<T>(url: string, body?: unknown): Promise<T> {
+  const res = await fetch(url, body === undefined ? undefined : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const json = await res.json();
+  if (!res.ok) throw new Error(json.error || "Erro no caixa");
+  return json.data;
+}
+
+export const caixaKey = ["caixa", "atual"] as const;
+export function useCaixaAtual() { return useQuery({ queryKey: caixaKey, queryFn: () => requisitar<CaixaAtualAPI>("/api/caixa/atual"), refetchInterval: 15000 }); }
+export function useAbrirCaixa() {
+  const qc = useQueryClient();
+  return useMutation({ mutationFn: (fundoInicialCentavos: number) => requisitar<CaixaSessaoAPI>("/api/caixa/abrir", { fundoInicialCentavos }), onSuccess: () => qc.invalidateQueries({ queryKey: caixaKey }) });
+}
+export function useFecharCaixa() {
+  const qc = useQueryClient();
+  return useMutation({ mutationFn: (input: { valorContadoCentavos: number; observacao?: string }) => requisitar<CaixaSessaoAPI>("/api/caixa/fechar", input), onSuccess: () => qc.invalidateQueries({ queryKey: caixaKey }) });
+}
