@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { prepararTentativaCompra } from "./purchase-draft";
+import { prepararTentativaCompra, resultadoPertenceAoDraft } from "./purchase-draft";
 
 test("retry idêntico mantém chave; payload editado recebe chave nova", () => {
   let sequencia = 0;
@@ -11,4 +11,10 @@ test("retry idêntico mantém chave; payload editado recebe chave nova", () => {
   assert.equal(retry.idempotencyKey, inicial.idempotencyKey);
   assert.notEqual(editada.idempotencyKey, inicial.idempotencyKey);
   assert.equal(sequencia, 2);
+});
+
+test("sucesso atrasado não pertence a rascunho alterado durante o envio", () => {
+  const versaoEnviada = 4;
+  assert.equal(resultadoPertenceAoDraft(versaoEnviada, 4), true);
+  assert.equal(resultadoPertenceAoDraft(versaoEnviada, 5), false);
 });

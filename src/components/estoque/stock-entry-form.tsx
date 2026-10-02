@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useRegistrarEntrada } from "@/hooks/use-estoque";
 import type { ProdutoAPI } from "@/types";
-import { prepararTentativaCompra, type TentativaCompra } from "./purchase-draft";
+import { prepararTentativaCompra, resultadoPertenceAoDraft, type TentativaCompra } from "./purchase-draft";
 
 function hojeLocal() { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; }
 
@@ -19,12 +19,21 @@ export function StockEntryForm({ produtos }: { produtos: ProdutoAPI[] }) {
   const [data, setData] = useState(hojeLocal);
   const [observacao, setObservacao] = useState("");
   const tentativaCompra = useRef<TentativaCompra | null>(null);
+  const versaoDraft = useRef(0);
+  const envioAtivo = useRef(false);
+  const [bloqueadoLocal, setBloqueadoLocal] = useState(false);
   const mutation = useRegistrarEntrada();
-  const limpar = () => { setProdutoId(0); setApresentacaoId(0); setQuantidade(1); setCusto(""); setData(hojeLocal()); setObservacao(""); tentativaCompra.current = null; };
+  const bloqueado = bloqueadoLocal || mutation.isPending;
+  const alterarDraft = (alterar: () => void) => { if (envioAtivo.current) return; versaoDraft.current += 1; alterar(); };
+  const limpar = () => { if (envioAtivo.current) return; versaoDraft.current += 1; setProdutoId(0); setApresentacaoId(0); setQuantidade(1); setCusto(""); setData(hojeLocal()); setObservacao(""); tentativaCompra.current = null; };
   const selecionado = produtos.find((p) => p.id === produtoId);
   const apresentacoes = (selecionado?.apresentacoes ?? []).filter((a) => a.ativo);
   const submit = async (event: FormEvent) => {
     event.preventDefault();
+    if (envioAtivo.current) return;
+    envioAtivo.current = true;
+    setBloqueadoLocal(true);
+    const versaoEnviada = versaoDraft.current;
     const item = { produtoId, apresentacaoId, quantidade };
     const pedido = { data, custoTotalCentavos: Math.round(Number(custo) * 100), observacao, itens: [item] };
     try {
@@ -34,26 +43,33 @@ export function StockEntryForm({ produtos }: { produtos: ProdutoAPI[] }) {
         await mutation.mutateAsync({ tipo, idempotencyKey: tentativa.idempotencyKey, ...pedido });
       }
       else await mutation.mutateAsync({ tipo, ...item, observacao });
-      toast.success(tipo === "compra" ? "Compra e estoque registrados" : "Saldo inicial registrado");
-      setQuantidade(1); setCusto(""); setObservacao(""); tentativaCompra.current = null;
+      if (resultadoPertenceAoDraft(versaoEnviada, versaoDraft.current)) {
+        toast.success(tipo === "compra" ? "Compra e estoque registrados" : "Saldo inicial registrado");
+        versaoDraft.current += 1;
+        setQuantidade(1); setCusto(""); setObservacao(""); tentativaCompra.current = null;
+      }
     } catch (error) {
-      if (error instanceof Error && (error as Error & { code?: string }).code === "IDEMPOTENCY_CONFLICT") {
-        tentativaCompra.current = prepararTentativaCompra(pedido, null, () => crypto.randomUUID());
-        toast.error("Os dados mudaram para uma chave já usada. Revise a compra e envie novamente como nova operação.");
-      } else toast.error(error instanceof Error ? error.message : "Erro na entrada");
-    }
+      if (resultadoPertenceAoDraft(versaoEnviada, versaoDraft.current)) {
+        if (error instanceof Error && (error as Error & { code?: string }).code === "IDEMPOTENCY_CONFLICT") {
+          tentativaCompra.current = prepararTentativaCompra(pedido, null, () => crypto.randomUUID());
+          toast.error("Os dados mudaram para uma chave já usada. Revise a compra e envie novamente como nova operação.");
+        } else toast.error(error instanceof Error ? error.message : "Erro na entrada");
+      }
+    } finally { envioAtivo.current = false; setBloqueadoLocal(false); }
   };
   return <form onSubmit={submit} className="rounded-xl border border-border bg-surface-elevated p-4 space-y-3">
+    <fieldset disabled={bloqueado} className="space-y-3">
     <h2 className="font-semibold text-sm">Entrada de estoque</h2>
-    <div className="flex gap-4 text-sm"><label><input type="radio" name="tipo-entrada" checked={tipo === "saldo_inicial"} onChange={() => setTipo("saldo_inicial")} /> Saldo inicial</label><label><input type="radio" name="tipo-entrada" checked={tipo === "compra"} onChange={() => setTipo("compra")} /> Compra</label></div>
+    <div className="flex gap-4 text-sm"><label><input type="radio" name="tipo-entrada" checked={tipo === "saldo_inicial"} onChange={() => alterarDraft(() => setTipo("saldo_inicial"))} /> Saldo inicial</label><label><input type="radio" name="tipo-entrada" checked={tipo === "compra"} onChange={() => alterarDraft(() => setTipo("compra"))} /> Compra</label></div>
     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-      <select aria-label="Produto da entrada" required className="h-9 rounded-md border border-border bg-surface px-2 text-sm" value={produtoId || ""} onChange={(e) => { setProdutoId(Number(e.target.value)); setApresentacaoId(0); }}><option value="">Produto</option>{produtos.map((p) => <option key={p.id} value={p.id}>{p.nome}</option>)}</select>
-      <select aria-label="Apresentação da entrada" required className="h-9 rounded-md border border-border bg-surface px-2 text-sm" value={apresentacaoId || ""} onChange={(e) => setApresentacaoId(Number(e.target.value))}><option value="">Apresentação</option>{apresentacoes.map((a) => <option key={a.id} value={a.id}>{a.nome} ({a.fatorBase} {a.tipoSaldo === "volume_aberto_ml" ? "ml" : "un."})</option>)}</select>
-      <Input aria-label="Quantidade de apresentações" type="number" required min="1" step="1" value={quantidade} onChange={(e) => setQuantidade(Number(e.target.value))} />
-      {tipo === "compra" && <><Input aria-label="Data da compra" type="date" required value={data} onChange={(e) => setData(e.target.value)} /><Input aria-label="Custo total em reais" type="number" required min="0.01" step="0.01" placeholder="Custo total (R$)" value={custo} onChange={(e) => setCusto(e.target.value)} /></>}
-      <Input aria-label="Observação da entrada" placeholder="Observação opcional" value={observacao} onChange={(e) => setObservacao(e.target.value)} />
+      <select aria-label="Produto da entrada" required className="h-9 rounded-md border border-border bg-surface px-2 text-sm" value={produtoId || ""} onChange={(e) => alterarDraft(() => { setProdutoId(Number(e.target.value)); setApresentacaoId(0); })}><option value="">Produto</option>{produtos.map((p) => <option key={p.id} value={p.id}>{p.nome}</option>)}</select>
+      <select aria-label="Apresentação da entrada" required className="h-9 rounded-md border border-border bg-surface px-2 text-sm" value={apresentacaoId || ""} onChange={(e) => alterarDraft(() => setApresentacaoId(Number(e.target.value)))}><option value="">Apresentação</option>{apresentacoes.map((a) => <option key={a.id} value={a.id}>{a.nome} ({a.fatorBase} {a.tipoSaldo === "volume_aberto_ml" ? "ml" : "un."})</option>)}</select>
+      <Input aria-label="Quantidade de apresentações" type="number" required min="1" step="1" value={quantidade} onChange={(e) => alterarDraft(() => setQuantidade(Number(e.target.value)))} />
+      {tipo === "compra" && <><Input aria-label="Data da compra" type="date" required value={data} onChange={(e) => alterarDraft(() => setData(e.target.value))} /><Input aria-label="Custo total em reais" type="number" required min="0.01" step="0.01" placeholder="Custo total (R$)" value={custo} onChange={(e) => alterarDraft(() => setCusto(e.target.value))} /></>}
+      <Input aria-label="Observação da entrada" placeholder="Observação opcional" value={observacao} onChange={(e) => alterarDraft(() => setObservacao(e.target.value))} />
     </div>
-    <Button type="submit" size="sm" disabled={mutation.isPending || !produtoId || !apresentacaoId}>Registrar {tipo === "compra" ? "compra" : "saldo inicial"}</Button>
-    <Button type="button" variant="outline" size="sm" className="ml-2" disabled={mutation.isPending} onClick={limpar}>Limpar</Button>
+    <Button type="submit" size="sm" disabled={bloqueado || !produtoId || !apresentacaoId}>Registrar {tipo === "compra" ? "compra" : "saldo inicial"}</Button>
+    <Button type="button" variant="outline" size="sm" className="ml-2" disabled={bloqueado} onClick={limpar}>Limpar</Button>
+    </fieldset>
   </form>;
 }
