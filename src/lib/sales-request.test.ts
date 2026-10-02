@@ -22,6 +22,27 @@ test("retry manual conserva as variáveis; venda intencional nova recebe UUID me
   assert.equal(editada.variaveis.idempotencyKey, "uuid-3");
 });
 
+test("gesto sem mudança semântica conserva a tentativa; valor efetivamente diferente renova a chave", () => {
+  let sequencia = 0;
+  const gerarChave = () => `semantica-${++sequencia}`;
+  type Rascunho = { itens: typeof dados.itens; formaPagamento: "pix" | "cartao"; descontoValor: number };
+  const primeira = prepararTentativaVenda<Rascunho>({ ...dados, descontoValor: 10 }, null, gerarChave);
+
+  const mesmoMetodo = prepararTentativaVenda(
+    { ...dados, formaPagamento: "pix" as const, descontoValor: 10.0 },
+    primeira,
+    gerarChave
+  );
+  assert.equal(mesmoMetodo, primeira);
+
+  const metodoAlterado = prepararTentativaVenda(
+    { ...dados, formaPagamento: "cartao" as const, descontoValor: 10 },
+    mesmoMetodo,
+    gerarChave
+  );
+  assert.equal(metodoAlterado.variaveis.idempotencyKey, "semantica-2");
+});
+
 test("variáveis preparadas são snapshot e não mudam com edição posterior do carrinho", () => {
   const rascunho = { ...dados, itens: [{ produtoId: 1, quantidade: 1 }] };
   const tentativa = prepararTentativaVenda(rascunho, null, () => "snapshot");

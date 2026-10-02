@@ -120,12 +120,7 @@ export function QuickSale() {
 
   // ── Ações do carrinho ──────────────────────────────────────────────────────
 
-  const invalidarTentativa = useCallback(() => {
-    tentativaRef.current = null;
-  }, []);
-
   const addToCart = useCallback((produto: ProdutoAPI) => {
-    invalidarTentativa();
     const promo = melhorPromocaoPara(produto.id, produto.preco, promocoesAtivas);
     const precoComPromocao = promo
       ? aplicarPromocao(produto.preco, promo).precoFinal
@@ -158,35 +153,32 @@ export function QuickSale() {
 
     setLastAdded(produto.id);
     setTimeout(() => setLastAdded((p) => (p === produto.id ? null : p)), 600);
-  }, [invalidarTentativa, promocoesAtivas]);
+  }, [promocoesAtivas]);
 
   const increaseQty = useCallback((produtoId: number) => {
-    invalidarTentativa();
     setCart((prev) =>
       prev.map((i) => i.produtoId === produtoId ? { ...i, quantidade: i.quantidade + 1 } : i)
     );
-  }, [invalidarTentativa]);
+  }, []);
 
   const decreaseQty = useCallback((produtoId: number) => {
-    invalidarTentativa();
     setCart((prev) =>
       prev.map((i) => i.produtoId === produtoId ? { ...i, quantidade: i.quantidade - 1 } : i)
          .filter((i) => i.quantidade > 0)
     );
-  }, [invalidarTentativa]);
+  }, []);
 
   const removeFromCart = useCallback((produtoId: number) => {
-    invalidarTentativa();
     setCart((prev) => prev.filter((i) => i.produtoId !== produtoId));
-  }, [invalidarTentativa]);
+  }, []);
 
   const clearCart = useCallback(() => {
-    invalidarTentativa();
+    tentativaRef.current = null;
     setCart([]);
     setDesconto(null);
     setValorRecebidoRaw("");
     setFormaPagamento("dinheiro");
-  }, [invalidarTentativa]);
+  }, []);
 
   // ── Barcode ────────────────────────────────────────────────────────────────
   useBarcodeScanner({
@@ -496,7 +488,7 @@ export function QuickSale() {
               </div>
               <div className="flex gap-1">
                 <button onClick={() => setShowDiscountModal(true)} className="text-text-muted hover:text-text-primary text-xs px-1.5 py-0.5 rounded">Editar</button>
-                <button onClick={() => { invalidarTentativa(); setDesconto(null); }} className="text-danger/60 hover:text-danger"><X className="w-3.5 h-3.5" /></button>
+                <button onClick={() => setDesconto(null)} className="text-danger/60 hover:text-danger"><X className="w-3.5 h-3.5" /></button>
               </div>
             </div>
           ) : (
@@ -517,7 +509,7 @@ export function QuickSale() {
             {FORMAS.map(({ value, label, icon: Icon }) => (
               <button
                 key={value}
-                onClick={() => { invalidarTentativa(); setFormaPagamento(value); setValorRecebidoRaw(""); }}
+                onClick={() => { setFormaPagamento(value); setValorRecebidoRaw(""); }}
                 className={cn(
                   "flex flex-col items-center gap-1 py-2.5 rounded-lg border text-xs font-medium transition-all",
                   formaPagamento === value
@@ -549,7 +541,7 @@ export function QuickSale() {
                   className={cn("pl-9 h-11 font-mono text-base", valorInsuficiente && "border-danger/50")}
                   placeholder="0,00"
                   value={valorRecebidoRaw}
-                  onChange={(e) => { invalidarTentativa(); setValorRecebidoRaw(e.target.value); }}
+                  onChange={(e) => setValorRecebidoRaw(e.target.value)}
                 />
               </div>
             </div>
@@ -689,8 +681,8 @@ export function QuickSale() {
         open={showDiscountModal}
         subtotal={subtotal}
         current={desconto}
-        onApply={(novoDesconto) => { invalidarTentativa(); setDesconto(novoDesconto); }}
-        onRemove={() => { invalidarTentativa(); setDesconto(null); }}
+        onApply={setDesconto}
+        onRemove={() => setDesconto(null)}
         onClose={() => setShowDiscountModal(false)}
       />
       <ReceiptModal
