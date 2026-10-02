@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { concluirTentativaItemComanda, ErroItemComandaApi, limparTentativasItemComanda, prepararTentativaItemComanda, type TentativasItemComanda } from "./command-item-request";
+import { concluirTentativaItemComanda, ErroItemComandaApi, limparTentativasItemComanda, prepararTentativaItemComanda, urlRemocaoConsumoComanda, type TentativasItemComanda } from "./command-item-request";
 
 test("retry, timeout e confirmação mantêm chave; mudança semântica troca e sucesso pode limpar", () => {
   const base = { comandaId: 1, produtoId: 2, quantidade: 1 };
@@ -21,6 +21,27 @@ test("tentativas A e B concorrentes são independentes e sucesso limpa somente s
   assert.equal(tentativas.has(b.assinatura), false);
   limparTentativasItemComanda(tentativas, 31 * 60_000, 30 * 60_000);
   assert.equal(tentativas.size, 0);
+});
+
+test("mais de cinquenta tentativas recentes não expulsam a primeira nem trocam sua chave", () => {
+  const tentativas: TentativasItemComanda = new Map();
+  const primeira = prepararTentativaItemComanda({ comandaId: 1, produtoId: 1, quantidade: 1 }, tentativas, () => "primeira", 1);
+  for (let produtoId = 2; produtoId <= 75; produtoId++) prepararTentativaItemComanda({ comandaId: 1, produtoId, quantidade: 1 }, tentativas, () => `chave-${produtoId}`, produtoId);
+  assert.equal(tentativas.size, 75);
+  assert.equal(prepararTentativaItemComanda({ comandaId: 1, produtoId: 1, quantidade: 1 }, tentativas, () => "nova", 100).idempotencyKey, primeira.idempotencyKey);
+});
+
+test("TTL remove somente tentativa expirada", () => {
+  const tentativas: TentativasItemComanda = new Map();
+  prepararTentativaItemComanda({ comandaId: 1, produtoId: 1, quantidade: 1 }, tentativas, () => "antiga", 1);
+  const recente = prepararTentativaItemComanda({ comandaId: 1, produtoId: 2, quantidade: 1 }, tentativas, () => "recente", 20 * 60_000);
+  limparTentativasItemComanda(tentativas, 31 * 60_000, 30 * 60_000);
+  assert.equal(tentativas.size, 1); assert.equal([...tentativas.values()][0].idempotencyKey, recente.idempotencyKey);
+});
+
+test("cliente de remoção sempre explicita contrato integral", () => {
+  assert.equal(urlRemocaoConsumoComanda(7, 9), "/api/comandas/7/items?lancamentoId=9&removeAll=true");
+  assert.throws(() => urlRemocaoConsumoComanda(0, 9));
 });
 
 test("erro estruturado preserva código, confirmações e chave do 409", () => {

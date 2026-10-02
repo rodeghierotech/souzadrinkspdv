@@ -7,7 +7,7 @@ import { useEffect, useRef } from "react";
 import type { ClienteAPI, ComandaAPI } from "@/types";
 import type { ConfirmacaoEstoque } from "@/lib/domain/inventory";
 import type { FormaPagamento } from "@/db/schema";
-import { concluirTentativaItemComanda, ErroItemComandaApi, prepararTentativaItemComanda, type TentativasItemComanda } from "@/lib/command-item-request";
+import { concluirTentativaItemComanda, ErroItemComandaApi, prepararTentativaItemComanda, urlRemocaoConsumoComanda, type TentativasItemComanda } from "@/lib/command-item-request";
 
 const API = "/api/comandas";
 
@@ -214,8 +214,7 @@ export function useRemoveItem() {
       removeAll?: boolean;
     }) => {
       if (lancamentoId && !removeAll) throw new Error("Snapshot de consumo só permite remoção integral explícita.");
-      const qs = lancamentoId ? `lancamentoId=${lancamentoId}&removeAll=true` : `itemId=${itemId}&removeAll=${removeAll}`;
-      const url = `${API}/${comandaId}/items?${qs}`;
+      const url = lancamentoId ? urlRemocaoConsumoComanda(comandaId, lancamentoId) : `${API}/${comandaId}/items?itemId=${itemId}&removeAll=${removeAll}`;
       const res = await fetch(url, { method: "DELETE" });
       const json = await res.json();
       if (!res.ok) throw new Error(json.error);
@@ -232,7 +231,7 @@ export function useRemoverCobranca() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async ({ comandaId, lancamentoId }: { comandaId: number; lancamentoId: number }) => {
-      const res = await fetch(`${API}/${comandaId}/items?lancamentoId=${lancamentoId}`, { method: "DELETE" });
+      const res = await fetch(urlRemocaoConsumoComanda(comandaId, lancamentoId), { method: "DELETE" });
       const json = await res.json(); if (!res.ok) throw new Error(json.error); return json.data;
     },
     onSuccess: (_, { comandaId }) => { qc.invalidateQueries({ queryKey: comandaKeys.all }); qc.invalidateQueries({ queryKey: comandaKeys.detail(comandaId) }); },

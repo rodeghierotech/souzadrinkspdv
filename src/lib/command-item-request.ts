@@ -15,12 +15,13 @@ export function assinaturaItemComanda(rascunho: RascunhoItemComanda) {
   return JSON.stringify({ comandaId: rascunho.comandaId, produtoId: rascunho.produtoId, apresentacaoId: rascunho.apresentacaoId ?? null, quantidade: rascunho.quantidade });
 }
 
-export function limparTentativasItemComanda(tentativas: TentativasItemComanda, agora = Date.now(), ttlMs = 30 * 60_000, maximo = 50) {
+export function limparTentativasItemComanda(tentativas: TentativasItemComanda, agora = Date.now(), ttlMs = 30 * 60_000) {
   for (const [assinatura, tentativa] of tentativas) if (agora - tentativa.atualizadaEm > ttlMs) tentativas.delete(assinatura);
-  if (tentativas.size > maximo) {
-    const excedentes = [...tentativas.values()].sort((a, b) => a.atualizadaEm - b.atualizadaEm).slice(0, tentativas.size - maximo);
-    for (const tentativa of excedentes) tentativas.delete(tentativa.assinatura);
-  }
+}
+
+export function urlRemocaoConsumoComanda(comandaId: number, lancamentoId: number) {
+  if (!Number.isSafeInteger(comandaId) || comandaId <= 0 || !Number.isSafeInteger(lancamentoId) || lancamentoId <= 0) throw new RangeError("Comanda e lançamento devem ser inteiros positivos.");
+  return `/api/comandas/${comandaId}/items?lancamentoId=${lancamentoId}&removeAll=true`;
 }
 
 export function prepararTentativaItemComanda(
