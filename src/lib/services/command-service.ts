@@ -1,8 +1,8 @@
 import { and, asc, eq } from "drizzle-orm";
 import { db, type DB } from "../../db";
 import {
-  caixaSessao, cliente, comanda, comandaLancamento, consumo, movimentoEstoque, recebimento,
-  recebimentoParcela, type FormaPagamento,
+  caixaSessao, cliente, comanda, comandaItem, comandaLancamento, consumo, consumoItem,
+  movimentoEstoque, produto, rateio, recebimento, recebimentoParcela, type FormaPagamento,
 } from "../../db/schema";
 import { exigirCaixaAberto } from "./cash-register-service";
 
@@ -64,6 +64,53 @@ export function obterExtratoComanda(comandaId: number, conexao: Conexao = db) {
   const pessoa = conta.clienteId ? database.select().from(cliente).where(eq(cliente.id, conta.clienteId)).get() ?? null : null;
   const lancamentos = database.select().from(comandaLancamento).where(eq(comandaLancamento.comandaId, conta.id)).orderBy(asc(comandaLancamento.id)).all();
   return { comanda: conta, cliente: pessoa, lancamentos, saldoCentavos: calcularSaldo(lancamentos) };
+}
+
+export function obterItensComanda(comandaId: number, conexao: Conexao = db) {
+  idSeguro(comandaId, "Comanda");
+  const database = cx(conexao);
+  const legados = database.select({ item: comandaItem, produto }).from(comandaItem)
+    .innerJoin(produto, eq(produto.id, comandaItem.produtoId)).where(eq(comandaItem.comandaId, comandaId)).all()
+    .map(({ item, produto: cadastro }) => ({ ...item, apresentacaoId: null, produto: cadastro, origem: "legado" as const, lancamentoId: null, consumoId: null }));
+  const linhasNovas = database.select({ parte: rateio, item: consumoItem, produto }).from(rateio)
+    .innerJoin(consumoItem, eq(consumoItem.id, rateio.consumoItemId))
+    .innerJoin(produto, eq(produto.id, consumoItem.produtoId))
+    .where(and(eq(rateio.destino, "comanda"), eq(rateio.comandaId, comandaId))).all()
+    .filter(({ parte }) => parte.comandaLancamentoId && !database.select().from(comandaLancamento).where(eq(comandaLancamento.estornaLancamentoId, parte.comandaLancamentoId)).get());
+  const agrupados = new Map<number, (typeof linhasNovas)[number] & { subtotalCentavos: number }>();
+  for (const linha of linhasNovas) {
+    const anterior = agrupados.get(linha.item.id);
+    agrupados.set(linha.item.id, { ...linha, subtotalCentavos: somarSeguro(anterior?.subtotalCentavos ?? 0, linha.parte.valorCentavos) });
+  }
+  const novos = [...agrupados.values()].map(({ parte, item, produto: cadastro, subtotalCentavos }) => ({
+    id: -item.id, comandaId, produtoId: item.produtoId, apresentacaoId: item.apresentacaoId, quantidade: item.quantidade,
+    precoUnitario: item.precoUnitarioCentavos / 100, subtotal: subtotalCentavos / 100,
+    createdAt: item.createdAt, produto: { ...cadastro, nome: item.nomeProduto, preco: item.precoUnitarioCentavos / 100 }, origem: "consumo" as const,
+    lancamentoId: parte.comandaLancamentoId!, consumoId: item.consumoId,
+  }));
+  return [...legados, ...novos].sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
+}
+
+export function removerItemLegado(comandaId: number, itemId: number, removeAll: boolean, conexao: DB = db) {
+  idSeguro(comandaId, "Comanda"); idSeguro(itemId, "Item");
+  return conexao.transaction((tx) => {
+    const item = tx.select().from(comandaItem).where(and(eq(comandaItem.id, itemId), eq(comandaItem.comandaId, comandaId))).get();
+    if (!item) throw new ErroComanda("ITEM_NAO_ENCONTRADO", "Item legado não encontrado nesta comanda.", 404);
+    if (!Number.isSafeInteger(item.quantidade) || item.quantidade <= 0) throw new ErroComanda("VALOR_INVALIDO", "Quantidade legada inválida.", 409);
+    let atualizado = null;
+    if (!removeAll && item.quantidade > 1) {
+      const precoCentavos = Math.round(item.precoUnitario * 100);
+      centavosPositivos(precoCentavos, "Preço legado");
+      const subtotalCentavos = precoCentavos * (item.quantidade - 1);
+      if (!Number.isSafeInteger(subtotalCentavos)) throw new ErroComanda("VALOR_INVALIDO", "Subtotal legado excede inteiro seguro.");
+      atualizado = tx.update(comandaItem).set({ quantidade: item.quantidade - 1, subtotal: subtotalCentavos / 100 }).where(eq(comandaItem.id, item.id)).returning().get();
+    } else {
+      tx.delete(comandaItem).where(eq(comandaItem.id, item.id)).run();
+    }
+    const saldoCentavos = obterExtratoComanda(comandaId, tx).saldoCentavos;
+    tx.update(comanda).set({ total: saldoCentavos / 100 }).where(eq(comanda.id, comandaId)).run();
+    return { item: atualizado, total: saldoCentavos / 100, saldoCentavos };
+  }, { behavior: "immediate" });
 }
 
 function sincronizarComanda(comandaId: number, saldoCentavos: number, tx: CommandTx, agora: Date, fecharQuandoZerar = false) {
@@ -140,12 +187,37 @@ export function removerCobranca(comandaId: number, lancamentoId: number, conexao
     const debito = tx.select().from(comandaLancamento).where(and(eq(comandaLancamento.id, lancamentoId), eq(comandaLancamento.comandaId, comandaId))).get();
     if (!debito || debito.tipo !== "debito" || debito.origemTipo !== "consumo" || !debito.origemId) throw new ErroComanda("COBRANCA_INVALIDA", "Cobrança de consumo não encontrada.", 404);
     const reversao = tx.select().from(comandaLancamento).where(eq(comandaLancamento.estornaLancamentoId, debito.id)).get();
-    if (reversao) return obterExtratoComanda(comandaId, tx);
+    if (reversao) {
+      const registro = tx.select().from(consumo).where(eq(consumo.id, debito.origemId)).get();
+      const debitosOriginais = tx.select().from(comandaLancamento).where(and(eq(comandaLancamento.origemTipo, "consumo"), eq(comandaLancamento.origemId, debito.origemId))).all();
+      const movimentosOriginais = tx.select().from(movimentoEstoque).where(and(eq(movimentoEstoque.origemTipo, "consumo"), eq(movimentoEstoque.origemId, debito.origemId))).all();
+      const financeiroCompleto = debitosOriginais.every((item) => tx.select().from(comandaLancamento).where(eq(comandaLancamento.estornaLancamentoId, item.id)).get());
+      const estoqueCompleto = movimentosOriginais.every((item) => tx.select().from(movimentoEstoque).where(eq(movimentoEstoque.movimentoEstornadoId, item.id)).get());
+      if (registro?.status !== "estornado" || !financeiroCompleto || !estoqueCompleto) throw new ErroComanda("INTEGRIDADE", "A cobrança possui estorno parcial inconsistente.", 409);
+      return obterExtratoComanda(comandaId, tx);
+    }
     const extrato = obterExtratoComanda(comandaId, tx);
     if (extrato.saldoCentavos - debito.valorCentavos < 0) throw new ErroComanda("ESTORNE_RECEBIMENTOS", "Estorne recebimentos antes de remover esta cobrança.", 409);
-    const debitosConsumo = tx.select().from(comandaLancamento).where(and(eq(comandaLancamento.origemTipo, "consumo"), eq(comandaLancamento.origemId, debito.origemId))).all();
+    const registro = tx.select().from(consumo).where(eq(consumo.id, debito.origemId)).get();
+    if (!registro || registro.status !== "concluido") throw new ErroComanda("CONSUMO_INVALIDO", "Consumo concluído não encontrado.", 409);
+    const partes = tx.select({ parte: rateio }).from(rateio).innerJoin(consumoItem, eq(consumoItem.id, rateio.consumoItemId)).where(eq(consumoItem.consumoId, registro.id)).all().map((linha) => linha.parte);
+    if (!partes.length || partes.some((parte) => !Number.isSafeInteger(parte.valorCentavos) || parte.valorCentavos <= 0 || parte.destino !== "comanda" || parte.comandaId !== comandaId || !parte.comandaLancamentoId)) {
+      throw new ErroComanda("CONSUMO_COMPARTILHADO", "Este consumo possui rateio compartilhado ou ambíguo e não pode ser removido por uma única comanda.", 409);
+    }
+    const todosDebitos = tx.select().from(comandaLancamento).where(and(eq(comandaLancamento.origemTipo, "consumo"), eq(comandaLancamento.origemId, registro.id))).all();
+    const ativos = todosDebitos.filter((item) => !tx.select().from(comandaLancamento).where(eq(comandaLancamento.estornaLancamentoId, item.id)).get());
     const pagamentoImediato = tx.select().from(recebimento).where(and(eq(recebimento.consumoId, debito.origemId), eq(recebimento.status, "confirmado"))).get();
-    if (debitosConsumo.length !== 1 || pagamentoImediato) throw new ErroComanda("CONSUMO_COMPARTILHADO", "Este consumo foi dividido; reverta suas partes financeiras antes do estoque.", 409);
+    const somarValores = (valores: number[]) => valores.reduce((total, valor) => somarSeguro(total, valor), 0);
+    const idsRateio = [...partes.map((parte) => parte.comandaLancamentoId!)].sort((a, b) => a - b);
+    const idsAtivos = [...ativos.map((item) => item.id)].sort((a, b) => a - b);
+    if (pagamentoImediato || ativos.some((item) => item.comandaId !== comandaId || item.tipo !== "debito")
+      || JSON.stringify(idsRateio) !== JSON.stringify(idsAtivos)
+      || somarValores(partes.map((parte) => parte.valorCentavos)) !== registro.totalFinalCentavos
+      || somarValores(ativos.map((item) => item.valorCentavos)) !== registro.totalFinalCentavos) {
+      throw new ErroComanda("CONSUMO_COMPARTILHADO", "O consumo completo não pertence exclusivamente a esta comanda.", 409);
+    }
+    const saldoApos = extrato.saldoCentavos - registro.totalFinalCentavos;
+    if (saldoApos < 0) throw new ErroComanda("ESTORNE_RECEBIMENTOS", "Estorne recebimentos antes de remover este consumo.", 409);
     const movimentos = tx.select().from(movimentoEstoque).where(and(eq(movimentoEstoque.origemTipo, "consumo"), eq(movimentoEstoque.origemId, debito.origemId))).all();
     for (const movimento of movimentos) {
       if (tx.select().from(movimentoEstoque).where(eq(movimentoEstoque.movimentoEstornadoId, movimento.id)).get()) throw new ErroComanda("INTEGRIDADE", "O estoque desta cobrança já possui estorno sem reversão financeira correspondente.", 409);
@@ -153,10 +225,9 @@ export function removerCobranca(comandaId: number, lancamentoId: number, conexao
       if (!Number.isSafeInteger(quantidadeBase) || quantidadeBase === 0) throw new ErroComanda("VALOR_INVALIDO", "Movimento de estoque inválido.");
       tx.insert(movimentoEstoque).values({ produtoId: movimento.produtoId, tipoSaldo: movimento.tipoSaldo, quantidadeBase, tipoMovimento: "estorno", origemTipo: "consumo_estorno", origemId: debito.origemId, movimentoEstornadoId: movimento.id, observacao: `Estorno da cobrança ${debito.id}`, createdAt: agora }).run();
     }
-    tx.insert(comandaLancamento).values({ comandaId, tipo: "credito", valorCentavos: debito.valorCentavos, descricao: `Estorno: ${debito.descricao}`, origemTipo: "estorno_consumo", origemId: debito.origemId, estornaLancamentoId: debito.id, createdAt: agora }).run();
+    for (const item of ativos) tx.insert(comandaLancamento).values({ comandaId, tipo: "credito", valorCentavos: item.valorCentavos, descricao: `Estorno: ${item.descricao}`, origemTipo: "estorno_consumo", origemId: registro.id, estornaLancamentoId: item.id, createdAt: agora }).run();
     tx.update(consumo).set({ status: "estornado", estornadoAt: agora }).where(eq(consumo.id, debito.origemId)).run();
-    const saldoCentavos = extrato.saldoCentavos - debito.valorCentavos;
-    sincronizarComanda(comandaId, saldoCentavos, tx, agora);
+    sincronizarComanda(comandaId, saldoApos, tx, agora);
     return obterExtratoComanda(comandaId, tx);
   }, { behavior: "immediate" });
 }

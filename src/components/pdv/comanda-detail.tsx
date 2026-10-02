@@ -24,7 +24,7 @@ import {
   formatTime,
   cn,
 } from "@/lib/utils";
-import type { ComandaAPI } from "@/types";
+import type { ComandaAPI, ComandaItemAPI } from "@/types";
 
 interface ComandaDetailProps {
   comanda: ComandaAPI;
@@ -48,49 +48,52 @@ export function ComandaDetail({ comanda, onClose, onFechada }: ComandaDetailProp
 
   // ── Handlers ──────────────────────────────────────────────────────────────
 
-  const handleIncrease = async (itemId: number, produtoId: number) => {
-    setItemLoading(itemId, true);
+  const handleIncrease = async (item: ComandaItemAPI) => {
+    setItemLoading(item.id, true);
     try {
       await addItemMutation.mutateAsync({
         comandaId: comanda.id,
-        produtoId,
+        produtoId: item.produtoId,
+        apresentacaoId: item.apresentacaoId ?? undefined,
         quantidade: 1,
       });
     } catch {
       toast.error("Erro ao aumentar quantidade");
     } finally {
-      setItemLoading(itemId, false);
+      setItemLoading(item.id, false);
     }
   };
 
-  const handleDecrease = async (itemId: number) => {
-    setItemLoading(itemId, true);
+  const handleDecrease = async (item: ComandaItemAPI) => {
+    setItemLoading(item.id, true);
     try {
       await removeItemMutation.mutateAsync({
         comandaId: comanda.id,
-        itemId,
+        itemId: item.origem === "consumo" ? undefined : item.id,
+        lancamentoId: item.lancamentoId,
         removeAll: false,
       });
     } catch {
       toast.error("Erro ao diminuir quantidade");
     } finally {
-      setItemLoading(itemId, false);
+      setItemLoading(item.id, false);
     }
   };
 
-  const handleRemoveAll = async (itemId: number, nome: string) => {
-    setItemLoading(itemId, true);
+  const handleRemoveAll = async (item: ComandaItemAPI, nome: string) => {
+    setItemLoading(item.id, true);
     try {
       await removeItemMutation.mutateAsync({
         comandaId: comanda.id,
-        itemId,
+        itemId: item.origem === "consumo" ? undefined : item.id,
+        lancamentoId: item.lancamentoId,
         removeAll: true,
       });
       toast.success(`"${nome}" removido`);
     } catch {
       toast.error("Erro ao remover");
     } finally {
-      setItemLoading(itemId, false);
+      setItemLoading(item.id, false);
     }
   };
 
@@ -205,14 +208,14 @@ export function ComandaDetail({ comanda, onClose, onFechada }: ComandaDetailProp
                     <div className="flex items-center gap-1.5 shrink-0">
                       <QuantityControl
                         quantity={item.quantidade}
-                        onIncrease={() => handleIncrease(item.id, item.produtoId)}
-                        onDecrease={() => handleDecrease(item.id)}
+                        onIncrease={() => handleIncrease(item)}
+                        onDecrease={() => handleDecrease(item)}
                         loading={isLoading}
                         size="sm"
                       />
                       {/* Botão de remoção total */}
                       <button
-                        onClick={() => handleRemoveAll(item.id, item.produto.nome)}
+                        onClick={() => handleRemoveAll(item, item.produto.nome)}
                         disabled={isLoading}
                         title="Remover item"
                         className={cn(

@@ -78,11 +78,15 @@ export interface ComandaItemAPI {
   id: number;
   comandaId: number;
   produtoId: number;
+  apresentacaoId?: number | null;
   quantidade: number;
   precoUnitario: number;
   subtotal: number;
   createdAt: DateISO;
   produto: ProdutoAPI;
+  origem?: "legado" | "consumo";
+  lancamentoId?: number | null;
+  consumoId?: number | null;
 }
 
 export interface ComandaAPI {

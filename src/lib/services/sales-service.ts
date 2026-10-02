@@ -8,6 +8,7 @@ import { validarRateio } from "../domain/money";
 import { exigirCaixaAberto } from "./cash-register-service";
 import { obterSaldos, registrarMovimentos, type EstoqueTx } from "./inventory-service";
 import { aplicarPromocaoCentavos, isPromocaoValida, type PromocaoAtiva } from "./promotion-service";
+import { obterExtratoComanda } from "./command-service";
 
 const inteiro = z.number().int().safe();
 const positivo = inteiro.positive();
@@ -252,7 +253,8 @@ export async function finalizarConsumo(input: FinalizarConsumoInput, conexao: DB
           if (conta.clienteId && !tx.select().from(cliente).where(and(eq(cliente.id, conta.clienteId), eq(cliente.ativo, true))).get()) throw new ErroVenda("CLIENTE_INVALIDO", "Cliente da comanda está inativo.");
           const lancamento = tx.insert(comandaLancamento).values({ comandaId: conta.id, tipo: "debito", valorCentavos: parte.valorCentavos, descricao: item.produto.nome, origemTipo: "consumo", origemId: registro.id, createdAt: agora }).returning().get();
           comandaLancamentoId = lancamento.id;
-          tx.update(comanda).set({ total: seguro(centavos(conta.total) + parte.valorCentavos, "Total da comanda") / 100 }).where(eq(comanda.id, conta.id)).run();
+          const saldoCentavos = obterExtratoComanda(conta.id, tx).saldoCentavos;
+          tx.update(comanda).set({ total: saldoCentavos / 100 }).where(eq(comanda.id, conta.id)).run();
         }
         tx.insert(rateio).values({ consumoItemId: itemSalvo.id, destino: parte.destino, valorCentavos: parte.valorCentavos, comandaId, comandaLancamentoId, createdAt: agora }).run();
       }

@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { eq } from "drizzle-orm";
 import { createTestDb } from "../../test/create-test-db";
-import { caixaSessao, cliente, comanda, comandaLancamento, movimentoEstoque, produto, produtoApresentacao, recebimento, recebimentoParcela } from "../../db/schema";
+import { cliente, comanda, comandaItem, comandaLancamento, movimentoEstoque, produto, produtoApresentacao, recebimento, recebimentoParcela } from "../../db/schema";
 import { abrirCaixa } from "./cash-register-service";
-import { cancelarComanda, criarClienteEComanda, estornarRecebimento, obterExtratoComanda, receberComanda, removerCobranca } from "./command-service";
+import { buscarClientes, cancelarComanda, criarClienteEComanda, estornarRecebimento, obterExtratoComanda, obterItensComanda, receberComanda, removerCobranca, removerItemLegado } from "./command-service";
 import { finalizarConsumo } from "./sales-service";
 
 const agora = new Date("2026-10-02T15:00:00Z");
@@ -23,6 +23,7 @@ test("busca nominal normaliza somente a consulta e não mescla homônimos", () =
     criarClienteEComanda({ nome: "João" }, f.db, agora);
     criarClienteEComanda({ nome: "JOAO" }, f.db, agora);
     assert.equal(f.db.select().from(cliente).all().length, 2);
+    assert.equal(buscarClientes(" joão ", f.db).length, 2);
   } finally { f.close(); }
 });
 
@@ -46,14 +47,17 @@ test("centavos inválidos e pagamento maior que o saldo não gravam", () => {
   } finally { f.close(); }
 });
 
-test("falha após parcela reverte recebimento, crédito, espelho e status", () => {
+test("falha tardia após parcelas e crédito reverte recebimento, crédito, espelho e status", () => {
   const f = fixture();
   try {
-    f.sqlite.exec("CREATE TRIGGER falha_recebimento AFTER INSERT ON recebimento_parcela BEGIN SELECT RAISE(ABORT, 'falha'); END;");
+    f.sqlite.exec("CREATE TRIGGER falha_recebimento AFTER UPDATE OF total ON comanda BEGIN SELECT RAISE(ABORT, 'falha tardia'); END;");
     assert.throws(() => receberComanda({ comandaId: f.conta.id, idempotencyKey: "falha", valorCentavos: 1000, parcelas: [{ formaPagamento: "pix", valorCentavos: 1000 }] }, f.db, agora));
     assert.equal(f.db.select().from(recebimento).all().length, 0);
+    assert.equal(f.db.select().from(recebimentoParcela).all().length, 0);
+    assert.equal(f.db.select().from(comandaLancamento).all().length, 1);
     assert.equal(obterExtratoComanda(f.conta.id, f.db).saldoCentavos, 1000);
-    assert.equal(f.db.select().from(comanda).where(eq(comanda.id, f.conta.id)).get()!.status, "aberta");
+    const conta = f.db.select().from(comanda).where(eq(comanda.id, f.conta.id)).get()!;
+    assert.equal(conta.status, "aberta"); assert.equal(conta.total, 10);
   } finally { f.close(); }
 });
 
@@ -65,10 +69,18 @@ test("retry estável de item não duplica estoque nem débito e remoção estorn
     const p = f.db.insert(produto).values({ nome: "Cerveja", preco: 10, tipoEstoque: "unidade" }).returning().get();
     const a = f.db.insert(produtoApresentacao).values({ produtoId: p.id, nome: "Unidade", unidade: "unidade", tipoSaldo: "unidades_fechadas", fatorBase: 1 }).returning().get();
     f.db.insert(movimentoEstoque).values({ produtoId: p.id, tipoSaldo: "unidades_fechadas", quantidadeBase: 5, tipoMovimento: "saldo_inicial" }).run();
+    f.db.insert(comandaItem).values({ comandaId: conta.id, produtoId: p.id, quantidade: 1, precoUnitario: 10, subtotal: 10 }).run();
+    f.db.update(comanda).set({ total: 999 }).where(eq(comanda.id, conta.id)).run();
     const input = { idempotencyKey: "item-1", itens: [{ produtoId: p.id, apresentacaoId: a.id, quantidade: 1, comandaIntegralId: conta.id }], parcelas: [] };
-    await finalizarConsumo(input, f.db, agora); await finalizarConsumo(input, f.db, agora);
+    await finalizarConsumo(input, f.db, agora);
+    const movimentosAposPrimeiro = f.db.select().from(movimentoEstoque).all().length;
+    await finalizarConsumo(input, f.db, agora);
     const debito = f.db.select().from(comandaLancamento).get()!;
     assert.equal(f.db.select().from(comandaLancamento).all().length, 1);
+    assert.equal(f.db.select().from(movimentoEstoque).all().length, movimentosAposPrimeiro);
+    assert.equal(f.db.select().from(comanda).where(eq(comanda.id, conta.id)).get()!.total, 10);
+    const itens = obterItensComanda(conta.id, f.db);
+    assert.equal(itens.length, 2); assert.deepEqual(itens.map((item) => item.origem).sort(), ["consumo", "legado"]);
     removerCobranca(conta.id, debito.id, f.db, agora);
     assert.equal(removerCobranca(conta.id, debito.id, f.db, agora).saldoCentavos, 0);
   } finally { f.close(); }
@@ -96,7 +108,60 @@ test("consumo dividido não permite estornar estoque compartilhado por uma cobra
     const p = f.db.insert(produto).values({ nome: "Litrão", preco: 10, tipoEstoque: "sem_controle" }).returning().get();
     await finalizarConsumo({ idempotencyKey: "dividido", itens: [{ produtoId: p.id, quantidade: 1, rateios: [{ destino: "comanda", comandaId: a.id, valorCentavos: 500 }, { destino: "comanda", comandaId: b.id, valorCentavos: 500 }] }], parcelas: [] }, f.db, agora);
     const debito = f.db.select().from(comandaLancamento).where(eq(comandaLancamento.comandaId, a.id)).get()!;
-    assert.throws(() => removerCobranca(a.id, debito.id, f.db, agora), /dividido/i);
+    assert.throws(() => removerCobranca(a.id, debito.id, f.db, agora), /compartilhado|exclusivamente/i);
+  } finally { f.close(); }
+});
+
+test("consumo exclusivo multi-item inclui item final zero e reverte todos os movimentos", async () => {
+  const f = createTestDb();
+  try {
+    abrirCaixa(0, f.db, agora);
+    const conta = criarClienteEComanda({ nome: "Exclusiva" }, f.db, agora).comanda;
+    const p1 = f.db.insert(produto).values({ nome: "Brinde", preco: 0.01, tipoEstoque: "unidade" }).returning().get();
+    const p2 = f.db.insert(produto).values({ nome: "Produto", preco: 9.99, tipoEstoque: "unidade" }).returning().get();
+    for (const p of [p1, p2]) f.db.insert(movimentoEstoque).values({ produtoId: p.id, tipoSaldo: "unidades_fechadas", quantidadeBase: 1, tipoMovimento: "saldo_inicial" }).run();
+    await finalizarConsumo({ idempotencyKey: "multi", descontoCentavos: 999, itens: [{ produtoId: p1.id, quantidade: 1, comandaIntegralId: conta.id }, { produtoId: p2.id, quantidade: 1, comandaIntegralId: conta.id }], parcelas: [] }, f.db, agora);
+    const debito = f.db.select().from(comandaLancamento).where(eq(comandaLancamento.comandaId, conta.id)).get()!;
+    assert.equal(obterItensComanda(conta.id, f.db).length, 1);
+    removerCobranca(conta.id, debito.id, f.db, agora);
+    assert.equal(f.db.select().from(movimentoEstoque).all().filter((m) => m.tipoMovimento === "estorno").length, 2);
+    assert.equal(obterExtratoComanda(conta.id, f.db).saldoCentavos, 0);
+  } finally { f.close(); }
+});
+
+test("rateios repetidos do mesmo item para a mesma comanda formam uma linha e estorno exclusivo", async () => {
+  const f = createTestDb();
+  try {
+    abrirCaixa(0, f.db, agora);
+    const conta = criarClienteEComanda({ nome: "Única" }, f.db, agora).comanda;
+    const p = f.db.insert(produto).values({ nome: "Produto", preco: 10, tipoEstoque: "sem_controle" }).returning().get();
+    await finalizarConsumo({ idempotencyKey: "duas-partes", itens: [{ produtoId: p.id, quantidade: 1, rateios: [{ destino: "comanda", comandaId: conta.id, valorCentavos: 400 }, { destino: "comanda", comandaId: conta.id, valorCentavos: 600 }] }], parcelas: [] }, f.db, agora);
+    const itens = obterItensComanda(conta.id, f.db);
+    assert.equal(itens.length, 1); assert.equal(itens[0].subtotal, 10);
+    removerCobranca(conta.id, itens[0].lancamentoId!, f.db, agora);
+    assert.equal(obterExtratoComanda(conta.id, f.db).saldoCentavos, 0);
+  } finally { f.close(); }
+});
+
+test("remoção legada e sincronização do mirror revertem juntas em falha tardia", () => {
+  const f = fixture();
+  try {
+    const p = f.db.insert(produto).values({ nome: "Legado", preco: 10 }).returning().get();
+    const item = f.db.insert(comandaItem).values({ comandaId: f.conta.id, produtoId: p.id, quantidade: 2, precoUnitario: 10, subtotal: 20 }).returning().get();
+    f.sqlite.exec("CREATE TRIGGER falha_mirror AFTER UPDATE OF total ON comanda BEGIN SELECT RAISE(ABORT, 'falha mirror'); END;");
+    assert.throws(() => removerItemLegado(f.conta.id, item.id, true, f.db));
+    assert.equal(f.db.select().from(comandaItem).where(eq(comandaItem.id, item.id)).get()!.quantidade, 2);
+    assert.equal(f.db.select().from(comanda).where(eq(comanda.id, f.conta.id)).get()!.total, 10);
+  } finally { f.close(); }
+});
+
+test("decremento legado rejeita subtotal fora de inteiro seguro sem escrita", () => {
+  const f = fixture();
+  try {
+    const p = f.db.insert(produto).values({ nome: "Caro", preco: 1 }).returning().get();
+    const item = f.db.insert(comandaItem).values({ comandaId: f.conta.id, produtoId: p.id, quantidade: 2, precoUnitario: Number.MAX_SAFE_INTEGER, subtotal: Number.MAX_SAFE_INTEGER }).returning().get();
+    assert.throws(() => removerItemLegado(f.conta.id, item.id, false, f.db), /seguro|Preço/i);
+    assert.equal(f.db.select().from(comandaItem).where(eq(comandaItem.id, item.id)).get()!.quantidade, 2);
   } finally { f.close(); }
 });
 

@@ -1,11 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
-import { comanda, comandaItem, produto } from "@/db/schema";
+import { comanda } from "@/db/schema";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { auth } from "@/lib/auth";
 import { headers } from "next/headers";
-import { cancelarComanda, ErroComanda, obterExtratoComanda } from "@/lib/services/command-service";
+import { cancelarComanda, ErroComanda, obterExtratoComanda, obterItensComanda } from "@/lib/services/command-service";
 
 async function checkAuth() {
   const session = await auth.api.getSession({ headers: await headers() });
@@ -21,23 +21,8 @@ async function getComandaComItens(id: number) {
 
   if (!found[0]) return null;
 
-  const itens = await db
-    .select({
-      id: comandaItem.id,
-      comandaId: comandaItem.comandaId,
-      produtoId: comandaItem.produtoId,
-      quantidade: comandaItem.quantidade,
-      precoUnitario: comandaItem.precoUnitario,
-      subtotal: comandaItem.subtotal,
-      createdAt: comandaItem.createdAt,
-      produto: produto,
-    })
-    .from(comandaItem)
-    .innerJoin(produto, eq(comandaItem.produtoId, produto.id))
-    .where(eq(comandaItem.comandaId, id));
-
   const extrato = obterExtratoComanda(id);
-  return { ...found[0], total: extrato.saldoCentavos / 100, saldoCentavos: extrato.saldoCentavos, cliente: extrato.cliente, lancamentos: extrato.lancamentos, itens };
+  return { ...found[0], total: extrato.saldoCentavos / 100, saldoCentavos: extrato.saldoCentavos, cliente: extrato.cliente, lancamentos: extrato.lancamentos, itens: obterItensComanda(id) };
 }
 
 export async function GET(

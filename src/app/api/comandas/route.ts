@@ -1,11 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
-import { comanda, comandaItem, produto } from "@/db/schema";
+import { comanda } from "@/db/schema";
 import { eq, desc, and, gte, lt, SQL } from "drizzle-orm";
 import { z } from "zod";
 import { auth } from "@/lib/auth";
 import { headers } from "next/headers";
-import { criarClienteEComanda, ErroComanda, obterExtratoComanda } from "@/lib/services/command-service";
+import { criarClienteEComanda, ErroComanda, obterExtratoComanda, obterItensComanda } from "@/lib/services/command-service";
 
 const comandaSchema = z.object({
   identificador: z.string().min(1, "Identificador é obrigatório"),
@@ -88,36 +88,14 @@ export async function GET(request: NextRequest) {
 
     const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
 
-    // ✅ Otimizado: 1 query com JOINs em vez de N+1
-    const rows = await db
-      .select({
-        comanda: comanda,
-        item: comandaItem,
-        produto: produto,
-      })
-      .from(comanda)
-      .leftJoin(comandaItem, eq(comandaItem.comandaId, comanda.id))
-      .leftJoin(produto, eq(comandaItem.produtoId, produto.id))
+    const rows = await db.select().from(comanda)
       .where(whereClause)
       .orderBy(desc(comanda.createdAt))
-      .limit(limit * 10); // fetch mais pra agrupar
-
-    // Reagrupar resultado no servidor
-    const comandasMap = new Map<number, any>();
-    rows.forEach((row) => {
-      if (!comandasMap.has(row.comanda.id)) {
-        const extrato = obterExtratoComanda(row.comanda.id);
-        comandasMap.set(row.comanda.id, { ...row.comanda, total: extrato.saldoCentavos / 100, saldoCentavos: extrato.saldoCentavos, cliente: extrato.cliente, lancamentos: extrato.lancamentos, itens: [] });
-      }
-      if (row.item) {
-        comandasMap.get(row.comanda.id)!.itens.push({
-          ...row.item,
-          produto: row.produto,
-        });
-      }
+      .limit(limit);
+    const comandasComItens = rows.map((conta) => {
+      const extrato = obterExtratoComanda(conta.id);
+      return { ...conta, total: extrato.saldoCentavos / 100, saldoCentavos: extrato.saldoCentavos, cliente: extrato.cliente, lancamentos: extrato.lancamentos, itens: obterItensComanda(conta.id) };
     });
-
-    const comandasComItens = Array.from(comandasMap.values()).slice(0, limit);
 
     return NextResponse.json({ data: comandasComItens });
   } catch (error) {

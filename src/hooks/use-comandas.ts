@@ -3,9 +3,11 @@ import {
   useMutation,
   useQueryClient,
 } from "@tanstack/react-query";
+import { useRef } from "react";
 import type { ClienteAPI, ComandaAPI } from "@/types";
 import type { ConfirmacaoEstoque } from "@/lib/domain/inventory";
 import type { FormaPagamento } from "@/db/schema";
+import { concluirTentativaItemComanda, ErroItemComandaApi, prepararTentativaItemComanda, type TentativaItemComanda } from "@/lib/command-item-request";
 
 const API = "/api/comandas";
 
@@ -137,13 +139,14 @@ export function useUpdateComanda() {
 
 export function useAddItem() {
   const qc = useQueryClient();
+  const tentativaRef = useRef<TentativaItemComanda | null>(null);
   return useMutation({
     mutationFn: async ({
       comandaId,
       produtoId,
       quantidade = 1,
       apresentacaoId,
-      idempotencyKey = crypto.randomUUID(),
+      idempotencyKey,
       confirmacoes,
     }: {
       comandaId: number;
@@ -153,13 +156,16 @@ export function useAddItem() {
       idempotencyKey?: string;
       confirmacoes?: ConfirmacaoEstoque[];
     }) => {
+      const tentativa = prepararTentativaItemComanda({ comandaId, produtoId, apresentacaoId, quantidade, confirmacoes, idempotencyKey }, tentativaRef.current);
+      tentativaRef.current = tentativa;
       const res = await fetch(`${API}/${comandaId}/items`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ produtoId, apresentacaoId, quantidade, idempotencyKey, confirmacoes }),
+        body: JSON.stringify({ produtoId, apresentacaoId, quantidade, idempotencyKey: tentativa.idempotencyKey, confirmacoes }),
       });
       const json = await res.json();
-      if (!res.ok) throw new Error(json.error);
+      if (!res.ok) throw new ErroItemComandaApi(json, res.status);
+      tentativaRef.current = concluirTentativaItemComanda(tentativaRef.current, tentativa.idempotencyKey);
       return json.data;
     },
     onSuccess: (_, { comandaId }) => {
@@ -199,13 +205,16 @@ export function useRemoveItem() {
     mutationFn: async ({
       comandaId,
       itemId,
+      lancamentoId,
       removeAll = false,
     }: {
       comandaId: number;
-      itemId: number;
+      itemId?: number;
+      lancamentoId?: number | null;
       removeAll?: boolean;
     }) => {
-      const url = `${API}/${comandaId}/items?itemId=${itemId}&removeAll=${removeAll}`;
+      const qs = lancamentoId ? `lancamentoId=${lancamentoId}` : `itemId=${itemId}&removeAll=${removeAll}`;
+      const url = `${API}/${comandaId}/items?${qs}`;
       const res = await fetch(url, { method: "DELETE" });
       const json = await res.json();
       if (!res.ok) throw new Error(json.error);
