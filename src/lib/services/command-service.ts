@@ -1,0 +1,174 @@
+import { and, asc, eq } from "drizzle-orm";
+import { db, type DB } from "../../db";
+import {
+  caixaSessao, cliente, comanda, comandaLancamento, consumo, movimentoEstoque, recebimento,
+  recebimentoParcela, type FormaPagamento,
+} from "../../db/schema";
+import { exigirCaixaAberto } from "./cash-register-service";
+
+type CommandTx = Parameters<Parameters<DB["transaction"]>[0]>[0];
+type Conexao = DB | CommandTx;
+type ParcelaInput = { formaPagamento: FormaPagamento; valorCentavos: number };
+
+export class ErroComanda extends Error {
+  constructor(readonly code: string, message: string, readonly status = 400) { super(message); }
+}
+
+function cx(conexao: Conexao): DB { return conexao as DB; }
+function idSeguro(valor: number, campo = "ID") {
+  if (!Number.isSafeInteger(valor) || valor <= 0) throw new ErroComanda("VALIDACAO", `${campo} inválido.`);
+}
+function centavosPositivos(valor: number, campo = "Valor") {
+  if (!Number.isSafeInteger(valor) || valor <= 0) throw new ErroComanda("VALIDACAO", `${campo} deve ser inteiro positivo em centavos.`);
+}
+function somarSeguro(atual: number, parcela: number) {
+  const total = atual + parcela;
+  if (!Number.isSafeInteger(total)) throw new ErroComanda("VALOR_INVALIDO", "O total excede o limite de inteiro seguro.");
+  return total;
+}
+function normalizarNome(nome: string) {
+  return nome.normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().replace(/\s+/g, " ").toLocaleLowerCase("pt-BR");
+}
+
+export function buscarClientes(termo: string, conexao: Conexao = db) {
+  const busca = normalizarNome(termo);
+  if (!busca) return [];
+  return cx(conexao).select().from(cliente).where(eq(cliente.ativo, true)).orderBy(asc(cliente.nome)).all()
+    .filter((pessoa) => normalizarNome(pessoa.nome).includes(busca));
+}
+
+export function criarClienteEComanda(input: { nome: string; telefone?: string | null; observacao?: string | null }, conexao: DB = db, agora = new Date()) {
+  const nome = input.nome?.trim();
+  if (!nome) throw new ErroComanda("VALIDACAO", "Nome do cliente é obrigatório.");
+  return conexao.transaction((tx) => {
+    const pessoa = tx.insert(cliente).values({ nome, telefone: input.telefone?.trim() || null, createdAt: agora, updatedAt: agora }).returning().get();
+    const conta = tx.insert(comanda).values({ clienteId: pessoa.id, identificador: nome, observacao: input.observacao?.trim() || null, status: "aberta", total: 0, createdAt: agora }).returning().get();
+    return { cliente: pessoa, comanda: conta };
+  }, { behavior: "immediate" });
+}
+
+function calcularSaldo(lancamentos: { tipo: "debito" | "credito"; valorCentavos: number }[]) {
+  let saldo = 0;
+  for (const item of lancamentos) {
+    centavosPositivos(item.valorCentavos, "Lançamento");
+    saldo = somarSeguro(saldo, item.tipo === "debito" ? item.valorCentavos : -item.valorCentavos);
+  }
+  return saldo;
+}
+
+export function obterExtratoComanda(comandaId: number, conexao: Conexao = db) {
+  idSeguro(comandaId, "Comanda");
+  const database = cx(conexao);
+  const conta = database.select().from(comanda).where(eq(comanda.id, comandaId)).get();
+  if (!conta) throw new ErroComanda("COMANDA_NAO_ENCONTRADA", "Comanda não encontrada.", 404);
+  const pessoa = conta.clienteId ? database.select().from(cliente).where(eq(cliente.id, conta.clienteId)).get() ?? null : null;
+  const lancamentos = database.select().from(comandaLancamento).where(eq(comandaLancamento.comandaId, conta.id)).orderBy(asc(comandaLancamento.id)).all();
+  return { comanda: conta, cliente: pessoa, lancamentos, saldoCentavos: calcularSaldo(lancamentos) };
+}
+
+function sincronizarComanda(comandaId: number, saldoCentavos: number, tx: CommandTx, agora: Date, fecharQuandoZerar = false) {
+  if (saldoCentavos < 0) throw new ErroComanda("SALDO_CREDOR", "A operação deixaria a comanda com saldo credor. Estorne recebimentos primeiro.", 409);
+  const status = fecharQuandoZerar && saldoCentavos === 0 ? "fechada" as const : "aberta" as const;
+  return tx.update(comanda).set({ total: saldoCentavos / 100, status, fechadaAt: status === "fechada" ? agora : null }).where(eq(comanda.id, comandaId)).returning().get();
+}
+
+export type ReceberComandaInput = {
+  comandaId: number;
+  idempotencyKey: string;
+  valorCentavos: number;
+  parcelas: ParcelaInput[];
+  valorRecebidoDinheiroCentavos?: number;
+};
+
+export function receberComanda(input: ReceberComandaInput, conexao: DB = db, agora = new Date()) {
+  idSeguro(input.comandaId, "Comanda");
+  centavosPositivos(input.valorCentavos);
+  if (!input.idempotencyKey?.trim()) throw new ErroComanda("VALIDACAO", "Chave de idempotência é obrigatória.");
+  if (!input.parcelas.length) throw new ErroComanda("PAGAMENTO_INVALIDO", "Informe ao menos uma parcela.");
+  let somaParcelas = 0;
+  for (const parcela of input.parcelas) { centavosPositivos(parcela.valorCentavos, "Parcela"); somaParcelas = somarSeguro(somaParcelas, parcela.valorCentavos); }
+  if (somaParcelas !== input.valorCentavos) throw new ErroComanda("PAGAMENTO_INVALIDO", "As parcelas devem somar exatamente o valor recebido.");
+  const dinheiro = input.parcelas.filter((p) => p.formaPagamento === "dinheiro").reduce((total, p) => somarSeguro(total, p.valorCentavos), 0);
+  if (dinheiro && (!Number.isSafeInteger(input.valorRecebidoDinheiroCentavos) || input.valorRecebidoDinheiroCentavos! < dinheiro)) throw new ErroComanda("PAGAMENTO_INVALIDO", "Valor entregue em dinheiro é insuficiente.");
+  if (!dinheiro && input.valorRecebidoDinheiroCentavos !== undefined) throw new ErroComanda("PAGAMENTO_INVALIDO", "Valor entregue exige parcela em dinheiro.");
+  return conexao.transaction((tx) => {
+    const repetido = tx.select().from(recebimento).where(eq(recebimento.idempotencyKey, input.idempotencyKey.trim())).get();
+    if (repetido) {
+      const partes = tx.select().from(recebimentoParcela).where(eq(recebimentoParcela.recebimentoId, repetido.id)).orderBy(asc(recebimentoParcela.id)).all();
+      const mesma = repetido.comandaId === input.comandaId && repetido.totalCentavos === input.valorCentavos
+        && repetido.valorRecebidoDinheiroCentavos === (dinheiro ? input.valorRecebidoDinheiroCentavos! : null)
+        && JSON.stringify(partes.map(({ formaPagamento, valorCentavos }) => ({ formaPagamento, valorCentavos }))) === JSON.stringify(input.parcelas);
+      if (!mesma) throw new ErroComanda("IDEMPOTENCY_CONFLICT", "Esta chave já foi usada com outro recebimento.", 409);
+      const extrato = obterExtratoComanda(input.comandaId, tx);
+      return { ...extrato, recebimento: repetido, parcelas: partes };
+    }
+    const extrato = obterExtratoComanda(input.comandaId, tx);
+    if (extrato.comanda.status !== "aberta") throw new ErroComanda("COMANDA_INVALIDA", "A comanda não está aberta.", 409);
+    if (input.valorCentavos > extrato.saldoCentavos) throw new ErroComanda("PAGAMENTO_MAIOR_QUE_SALDO", "Recebimento maior que o saldo da comanda.", 409);
+    const caixa = exigirCaixaAberto(tx, agora);
+    const recibo = tx.insert(recebimento).values({ caixaId: caixa.id, comandaId: input.comandaId, idempotencyKey: input.idempotencyKey.trim(), totalCentavos: input.valorCentavos, valorRecebidoDinheiroCentavos: dinheiro ? input.valorRecebidoDinheiroCentavos : null, trocoCentavos: dinheiro ? input.valorRecebidoDinheiroCentavos! - dinheiro : null, status: "confirmado", createdAt: agora }).returning().get();
+    const parcelas = tx.insert(recebimentoParcela).values(input.parcelas.map((p) => ({ recebimentoId: recibo.id, ...p }))).returning().all();
+    tx.insert(comandaLancamento).values({ comandaId: input.comandaId, tipo: "credito", valorCentavos: input.valorCentavos, descricao: "Recebimento", origemTipo: "recebimento", origemId: recibo.id, createdAt: agora }).run();
+    const saldoCentavos = extrato.saldoCentavos - input.valorCentavos;
+    const conta = sincronizarComanda(input.comandaId, saldoCentavos, tx, agora, true);
+    return { comanda: conta, cliente: extrato.cliente, lancamentos: obterExtratoComanda(input.comandaId, tx).lancamentos, saldoCentavos, recebimento: recibo, parcelas };
+  }, { behavior: "immediate" });
+}
+
+export function estornarRecebimento(comandaId: number, recebimentoId: number, conexao: DB = db, agora = new Date()) {
+  idSeguro(comandaId, "Comanda"); idSeguro(recebimentoId, "Recebimento");
+  return conexao.transaction((tx) => {
+    const recibo = tx.select().from(recebimento).where(and(eq(recebimento.id, recebimentoId), eq(recebimento.comandaId, comandaId))).get();
+    if (!recibo) throw new ErroComanda("RECEBIMENTO_NAO_ENCONTRADO", "Recebimento não encontrado.", 404);
+    if (recibo.status === "estornado") return { ...obterExtratoComanda(comandaId, tx), recebimento: recibo };
+    const caixa = tx.select().from(caixaSessao).where(eq(caixaSessao.id, recibo.caixaId)).get();
+    if (!caixa || caixa.status !== "aberto") throw new ErroComanda("CAIXA_FECHADO", "Não é possível estornar um recebimento depois do fechamento do caixa.", 409);
+    const credito = tx.select().from(comandaLancamento).where(and(eq(comandaLancamento.comandaId, comandaId), eq(comandaLancamento.origemTipo, "recebimento"), eq(comandaLancamento.origemId, recibo.id))).get();
+    if (!credito) throw new ErroComanda("INTEGRIDADE", "Crédito do recebimento não encontrado.", 409);
+    const jaEstornado = tx.select().from(comandaLancamento).where(eq(comandaLancamento.estornaLancamentoId, credito.id)).get();
+    if (!jaEstornado) tx.insert(comandaLancamento).values({ comandaId, tipo: "debito", valorCentavos: credito.valorCentavos, descricao: "Estorno de recebimento", origemTipo: "estorno_recebimento", origemId: recibo.id, estornaLancamentoId: credito.id, createdAt: agora }).run();
+    tx.update(recebimento).set({ status: "estornado", estornadoAt: agora }).where(eq(recebimento.id, recibo.id)).run();
+    const saldoCentavos = obterExtratoComanda(comandaId, tx).saldoCentavos;
+    const conta = sincronizarComanda(comandaId, saldoCentavos, tx, agora);
+    return { ...obterExtratoComanda(comandaId, tx), comanda: conta, recebimento: { ...recibo, status: "estornado" as const, estornadoAt: agora } };
+  }, { behavior: "immediate" });
+}
+
+export function removerCobranca(comandaId: number, lancamentoId: number, conexao: DB = db, agora = new Date()) {
+  idSeguro(comandaId, "Comanda"); idSeguro(lancamentoId, "Lançamento");
+  return conexao.transaction((tx) => {
+    const debito = tx.select().from(comandaLancamento).where(and(eq(comandaLancamento.id, lancamentoId), eq(comandaLancamento.comandaId, comandaId))).get();
+    if (!debito || debito.tipo !== "debito" || debito.origemTipo !== "consumo" || !debito.origemId) throw new ErroComanda("COBRANCA_INVALIDA", "Cobrança de consumo não encontrada.", 404);
+    const reversao = tx.select().from(comandaLancamento).where(eq(comandaLancamento.estornaLancamentoId, debito.id)).get();
+    if (reversao) return obterExtratoComanda(comandaId, tx);
+    const extrato = obterExtratoComanda(comandaId, tx);
+    if (extrato.saldoCentavos - debito.valorCentavos < 0) throw new ErroComanda("ESTORNE_RECEBIMENTOS", "Estorne recebimentos antes de remover esta cobrança.", 409);
+    const debitosConsumo = tx.select().from(comandaLancamento).where(and(eq(comandaLancamento.origemTipo, "consumo"), eq(comandaLancamento.origemId, debito.origemId))).all();
+    const pagamentoImediato = tx.select().from(recebimento).where(and(eq(recebimento.consumoId, debito.origemId), eq(recebimento.status, "confirmado"))).get();
+    if (debitosConsumo.length !== 1 || pagamentoImediato) throw new ErroComanda("CONSUMO_COMPARTILHADO", "Este consumo foi dividido; reverta suas partes financeiras antes do estoque.", 409);
+    const movimentos = tx.select().from(movimentoEstoque).where(and(eq(movimentoEstoque.origemTipo, "consumo"), eq(movimentoEstoque.origemId, debito.origemId))).all();
+    for (const movimento of movimentos) {
+      if (tx.select().from(movimentoEstoque).where(eq(movimentoEstoque.movimentoEstornadoId, movimento.id)).get()) throw new ErroComanda("INTEGRIDADE", "O estoque desta cobrança já possui estorno sem reversão financeira correspondente.", 409);
+      const quantidadeBase = -movimento.quantidadeBase;
+      if (!Number.isSafeInteger(quantidadeBase) || quantidadeBase === 0) throw new ErroComanda("VALOR_INVALIDO", "Movimento de estoque inválido.");
+      tx.insert(movimentoEstoque).values({ produtoId: movimento.produtoId, tipoSaldo: movimento.tipoSaldo, quantidadeBase, tipoMovimento: "estorno", origemTipo: "consumo_estorno", origemId: debito.origemId, movimentoEstornadoId: movimento.id, observacao: `Estorno da cobrança ${debito.id}`, createdAt: agora }).run();
+    }
+    tx.insert(comandaLancamento).values({ comandaId, tipo: "credito", valorCentavos: debito.valorCentavos, descricao: `Estorno: ${debito.descricao}`, origemTipo: "estorno_consumo", origemId: debito.origemId, estornaLancamentoId: debito.id, createdAt: agora }).run();
+    tx.update(consumo).set({ status: "estornado", estornadoAt: agora }).where(eq(consumo.id, debito.origemId)).run();
+    const saldoCentavos = extrato.saldoCentavos - debito.valorCentavos;
+    sincronizarComanda(comandaId, saldoCentavos, tx, agora);
+    return obterExtratoComanda(comandaId, tx);
+  }, { behavior: "immediate" });
+}
+
+export function cancelarComanda(comandaId: number, conexao: DB = db, agora = new Date()) {
+  idSeguro(comandaId, "Comanda");
+  return conexao.transaction((tx) => {
+    const extrato = obterExtratoComanda(comandaId, tx);
+    if (extrato.saldoCentavos !== 0) throw new ErroComanda("SALDO_PENDENTE", "A comanda só pode ser cancelada com saldo zero.", 409);
+    const ativas = extrato.lancamentos.filter((item) => !item.estornaLancamentoId && !extrato.lancamentos.some((outro) => outro.estornaLancamentoId === item.id));
+    if (ativas.length) throw new ErroComanda("HISTORICO_ATIVO", "Reverta cobranças e recebimentos antes de cancelar.", 409);
+    const conta = tx.update(comanda).set({ status: "cancelada", total: 0, fechadaAt: agora }).where(eq(comanda.id, comandaId)).returning().get();
+    return { ...extrato, comanda: conta };
+  }, { behavior: "immediate" });
+}

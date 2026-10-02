@@ -95,6 +95,30 @@ export interface ComandaAPI {
   createdAt: DateISO;
   fechadaAt: DateISO;
   itens: ComandaItemAPI[];
+  saldoCentavos?: number;
+  cliente?: ClienteAPI | null;
+  lancamentos?: ComandaLancamentoAPI[];
+}
+
+export interface ClienteAPI {
+  id: number;
+  nome: string;
+  telefone: string | null;
+  ativo: boolean;
+  createdAt: DateISO;
+  updatedAt: DateISO;
+}
+
+export interface ComandaLancamentoAPI {
+  id: number;
+  comandaId: number;
+  tipo: TipoLancamentoComanda;
+  valorCentavos: number;
+  descricao: string;
+  origemTipo: string;
+  origemId: number | null;
+  estornaLancamentoId: number | null;
+  createdAt: DateISO;
 }
 
 // Aliases de conveniência

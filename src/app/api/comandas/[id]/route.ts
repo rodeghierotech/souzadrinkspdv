@@ -5,6 +5,7 @@ import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { auth } from "@/lib/auth";
 import { headers } from "next/headers";
+import { cancelarComanda, ErroComanda, obterExtratoComanda } from "@/lib/services/command-service";
 
 async function checkAuth() {
   const session = await auth.api.getSession({ headers: await headers() });
@@ -35,7 +36,8 @@ async function getComandaComItens(id: number) {
     .innerJoin(produto, eq(comandaItem.produtoId, produto.id))
     .where(eq(comandaItem.comandaId, id));
 
-  return { ...found[0], itens };
+  const extrato = obterExtratoComanda(id);
+  return { ...found[0], total: extrato.saldoCentavos / 100, saldoCentavos: extrato.saldoCentavos, cliente: extrato.cliente, lancamentos: extrato.lancamentos, itens };
 }
 
 export async function GET(
@@ -56,6 +58,7 @@ export async function GET(
     if (error instanceof Error && error.message === "Unauthorized") {
       return NextResponse.json({ error: "Não autorizado" }, { status: 401 });
     }
+    if (error instanceof ErroComanda) return NextResponse.json({ code: error.code, error: error.message }, { status: error.status });
     return NextResponse.json({ error: "Erro interno" }, { status: 500 });
   }
 }
@@ -83,6 +86,14 @@ export async function PUT(
       );
     }
 
+    if (parsed.data.status === "cancelada") {
+      const cancelada = cancelarComanda(Number(id));
+      return NextResponse.json({ data: { ...cancelada.comanda, saldoCentavos: 0, cliente: cancelada.cliente, lancamentos: cancelada.lancamentos, itens: [] } });
+    }
+
+    if (parsed.data.status === "fechada" && obterExtratoComanda(Number(id)).saldoCentavos !== 0) {
+      return NextResponse.json({ code: "SALDO_PENDENTE", error: "A comanda só pode ser fechada com saldo zero" }, { status: 409 });
+    }
     const updateData: Record<string, any> = { ...parsed.data };
 
     if (parsed.data.status === "fechada") {
@@ -105,6 +116,7 @@ export async function PUT(
     if (error instanceof Error && error.message === "Unauthorized") {
       return NextResponse.json({ error: "Não autorizado" }, { status: 401 });
     }
+    if (error instanceof ErroComanda) return NextResponse.json({ code: error.code, error: error.message }, { status: error.status });
     return NextResponse.json({ error: "Erro ao atualizar comanda" }, { status: 500 });
   }
 }
@@ -117,20 +129,13 @@ export async function DELETE(
     await checkAuth();
     const { id } = await params;
 
-    const [deleted] = await db
-      .delete(comanda)
-      .where(eq(comanda.id, Number(id)))
-      .returning();
-
-    if (!deleted) {
-      return NextResponse.json({ error: "Comanda não encontrada" }, { status: 404 });
-    }
-
-    return NextResponse.json({ data: deleted });
+    const cancelada = cancelarComanda(Number(id));
+    return NextResponse.json({ data: cancelada.comanda });
   } catch (error) {
     if (error instanceof Error && error.message === "Unauthorized") {
       return NextResponse.json({ error: "Não autorizado" }, { status: 401 });
     }
-    return NextResponse.json({ error: "Erro ao deletar" }, { status: 500 });
+    if (error instanceof ErroComanda) return NextResponse.json({ code: error.code, error: error.message }, { status: error.status });
+    return NextResponse.json({ error: "Erro ao cancelar" }, { status: 500 });
   }
 }

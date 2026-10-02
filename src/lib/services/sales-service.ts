@@ -23,7 +23,7 @@ const confirmacaoSchema = z.discriminatedUnion("tipo", [
 ]);
 const inputSchema = z.object({
   idempotencyKey: z.string().trim().min(1).max(200),
-  itens: z.array(z.object({ produtoId: positivo, apresentacaoId: positivo.nullish(), quantidade: positivo, rateios: z.array(parteSchema).optional() })).min(1).max(500),
+  itens: z.array(z.object({ produtoId: positivo, apresentacaoId: positivo.nullish(), quantidade: positivo, rateios: z.array(parteSchema).optional(), comandaIntegralId: positivo.optional() })).min(1).max(500),
   descontoCentavos: inteiro.nonnegative().default(0),
   descontoPercentual: z.number().finite().min(0).max(100).default(0),
   parcelas: z.array(z.object({ formaPagamento: forma, valorCentavos: positivo })).default([]),
@@ -56,9 +56,9 @@ function normalizar(input: FinalizarConsumoInput) {
   const pedido = inputSchema.parse(input);
   if (pedido.descontoCentavos > 0 && pedido.descontoPercentual > 0) throw new ErroVenda("DESCONTO_INVALIDO", "Informe apenas um tipo de desconto.");
   percentual(0, pedido.descontoPercentual);
-  if (pedido.pagamentoLegado && (pedido.parcelas.length || pedido.itens.some((i) => i.rateios !== undefined))) throw new ErroVenda("RATEIO_INVALIDO", "Pagamento legado não aceita rateio ou parcelas explícitas.");
+  if (pedido.pagamentoLegado && (pedido.parcelas.length || pedido.itens.some((i) => i.rateios !== undefined || i.comandaIntegralId !== undefined))) throw new ErroVenda("RATEIO_INVALIDO", "Pagamento legado não aceita rateio ou parcelas explícitas.");
   for (const item of pedido.itens) {
-    if (!pedido.pagamentoLegado && item.rateios === undefined) throw new ErroVenda("RATEIO_INVALIDO", "Informe o rateio de cada item.");
+    if (!pedido.pagamentoLegado && (item.rateios === undefined) === (item.comandaIntegralId === undefined)) throw new ErroVenda("RATEIO_INVALIDO", "Informe rateios ou uma comanda integral para cada item.");
     for (const parte of item.rateios ?? []) {
       if (parte.destino === "comanda" && Boolean(parte.comandaId) === Boolean(parte.novoCliente)) throw new ErroVenda("RATEIO_INVALIDO", "Informe comanda existente ou novo cliente para cada parte.");
     }
@@ -66,7 +66,7 @@ function normalizar(input: FinalizarConsumoInput) {
   // A ordem dos itens é material: determina o último item que recebe o resto do desconto.
   // Confirmações autorizam o plano atual e não alteram a identidade financeira do pedido.
   const canonico = {
-    itens: pedido.itens.map((i) => ({ produtoId: i.produtoId, apresentacaoId: i.apresentacaoId ?? null, quantidade: i.quantidade, rateios: i.rateios?.map((p) => p.destino === "pagamento_imediato" ? { destino: p.destino, valorCentavos: p.valorCentavos } : { destino: p.destino, valorCentavos: p.valorCentavos, comandaId: p.comandaId ?? null, novoCliente: p.novoCliente ? { nome: p.novoCliente.nome, telefone: p.novoCliente.telefone || null } : null }) ?? null })),
+    itens: pedido.itens.map((i) => ({ produtoId: i.produtoId, apresentacaoId: i.apresentacaoId ?? null, quantidade: i.quantidade, ...(i.comandaIntegralId ? { comandaIntegralId: i.comandaIntegralId } : {}), rateios: i.rateios?.map((p) => p.destino === "pagamento_imediato" ? { destino: p.destino, valorCentavos: p.valorCentavos } : { destino: p.destino, valorCentavos: p.valorCentavos, comandaId: p.comandaId ?? null, novoCliente: p.novoCliente ? { nome: p.novoCliente.nome, telefone: p.novoCliente.telefone || null } : null }) ?? null })),
     descontoCentavos: pedido.descontoCentavos, descontoPercentual: pedido.descontoPercentual,
     parcelas: pedido.parcelas, valorRecebidoDinheiroCentavos: pedido.valorRecebidoDinheiroCentavos ?? null,
     pagamentoLegado: pedido.pagamentoLegado ?? null,
@@ -209,7 +209,11 @@ export async function finalizarConsumo(input: FinalizarConsumoInput, conexao: DB
     const descontoManual = pedido.descontoPercentual ? percentual(aposPromocoes, pedido.descontoPercentual) : pedido.descontoCentavos;
     const finais = distribuirDesconto(itens.map((i) => i.promocional), descontoManual);
     const totalFinal = soma(finais);
-    const partes = itens.map((i, indice): Parte[] => pedido.pagamentoLegado ? (finais[indice] ? [{ destino: "pagamento_imediato", valorCentavos: finais[indice] }] : []) : i.input.rateios!);
+    const partes = itens.map((i, indice): Parte[] => pedido.pagamentoLegado
+      ? (finais[indice] ? [{ destino: "pagamento_imediato", valorCentavos: finais[indice] }] : [])
+      : i.input.comandaIntegralId
+        ? (finais[indice] ? [{ destino: "comanda", comandaId: i.input.comandaIntegralId, valorCentavos: finais[indice] }] : [])
+        : i.input.rateios!);
     partes.forEach((lista, i) => {
       if (finais[i] === 0 && lista.length === 0) return;
       try { validarRateio(finais[i], lista.map((p) => p.valorCentavos)); }

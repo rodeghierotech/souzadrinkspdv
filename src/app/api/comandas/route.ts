@@ -5,9 +5,11 @@ import { eq, desc, and, gte, lt, SQL } from "drizzle-orm";
 import { z } from "zod";
 import { auth } from "@/lib/auth";
 import { headers } from "next/headers";
+import { criarClienteEComanda, ErroComanda, obterExtratoComanda } from "@/lib/services/command-service";
 
 const comandaSchema = z.object({
   identificador: z.string().min(1, "Identificador é obrigatório"),
+  telefone: z.string().optional().nullable(),
   observacao: z.string().optional(),
 });
 
@@ -104,7 +106,8 @@ export async function GET(request: NextRequest) {
     const comandasMap = new Map<number, any>();
     rows.forEach((row) => {
       if (!comandasMap.has(row.comanda.id)) {
-        comandasMap.set(row.comanda.id, { ...row.comanda, itens: [] });
+        const extrato = obterExtratoComanda(row.comanda.id);
+        comandasMap.set(row.comanda.id, { ...row.comanda, total: extrato.saldoCentavos / 100, saldoCentavos: extrato.saldoCentavos, cliente: extrato.cliente, lancamentos: extrato.lancamentos, itens: [] });
       }
       if (row.item) {
         comandasMap.get(row.comanda.id)!.itens.push({
@@ -140,21 +143,15 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const [nova] = await db
-      .insert(comanda)
-      .values({
-        identificador: parsed.data.identificador,
-        observacao: parsed.data.observacao || null,
-        status: "aberta",
-        total: 0,
-      })
-      .returning();
+    const criada = criarClienteEComanda({ nome: parsed.data.identificador, telefone: parsed.data.telefone, observacao: parsed.data.observacao });
+    const nova = criada.comanda;
 
-    return NextResponse.json({ data: { ...nova, itens: [] } }, { status: 201 });
+    return NextResponse.json({ data: { ...nova, cliente: criada.cliente, saldoCentavos: 0, lancamentos: [], itens: [] } }, { status: 201 });
   } catch (error) {
     if (error instanceof Error && error.message === "Unauthorized") {
       return NextResponse.json({ error: "Não autorizado" }, { status: 401 });
     }
+    if (error instanceof ErroComanda) return NextResponse.json({ code: error.code, error: error.message }, { status: error.status });
     console.error("[POST /api/comandas]", error);
     return NextResponse.json({ error: "Erro ao criar comanda" }, { status: 500 });
   }

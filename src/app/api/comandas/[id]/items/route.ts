@@ -1,10 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
 import { comanda, comandaItem, produto } from "@/db/schema";
-import { eq, sql } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { auth } from "@/lib/auth";
 import { headers } from "next/headers";
+import { ErroVenda, finalizarConsumo } from "@/lib/services/sales-service";
+import { ErroCaixaFechado } from "@/lib/services/cash-register-service";
+import { ErroComanda, obterExtratoComanda, removerCobranca } from "@/lib/services/command-service";
 
 async function checkAuth() {
   const session = await auth.api.getSession({ headers: await headers() });
@@ -12,12 +15,7 @@ async function checkAuth() {
 }
 
 async function recalcularTotal(comandaId: number) {
-  const itens = await db
-    .select()
-    .from(comandaItem)
-    .where(eq(comandaItem.comandaId, comandaId));
-
-  const total = itens.reduce((acc, item) => acc + item.subtotal, 0);
+  const total = obterExtratoComanda(comandaId).saldoCentavos / 100;
 
   await db
     .update(comanda)
@@ -29,13 +27,17 @@ async function recalcularTotal(comandaId: number) {
 
 const addItemSchema = z.object({
   produtoId: z.number().int().positive(),
+  apresentacaoId: z.number().int().positive().optional(),
   quantidade: z.number().int().positive().default(1),
+  idempotencyKey: z.string().trim().min(1),
+  confirmacoes: z.array(z.any()).optional(),
 });
 
 export async function POST(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
+  let idempotencyKey: string | undefined;
   try {
     await checkAuth();
     const { id } = await params;
@@ -50,82 +52,24 @@ export async function POST(
         { status: 400 }
       );
     }
+    idempotencyKey = parsed.data.idempotencyKey;
 
-    // Check if comanda is open
-    const [cmd] = await db
-      .select()
-      .from(comanda)
-      .where(eq(comanda.id, comandaId))
-      .limit(1);
-
-    if (!cmd) {
-      return NextResponse.json({ error: "Comanda não encontrada" }, { status: 404 });
-    }
-    if (cmd.status !== "aberta") {
-      return NextResponse.json({ error: "Comanda não está aberta" }, { status: 400 });
-    }
-
-    // Get product
-    const [prod] = await db
-      .select()
-      .from(produto)
-      .where(eq(produto.id, parsed.data.produtoId))
-      .limit(1);
-
-    if (!prod) {
-      return NextResponse.json({ error: "Produto não encontrado" }, { status: 404 });
-    }
-
-    const subtotal = prod.preco * parsed.data.quantidade;
-
-    // Check if item already exists in comanda
-    const existingItems = await db
-      .select()
-      .from(comandaItem)
-      .where(eq(comandaItem.comandaId, comandaId));
-
-    const existingItem = existingItems.find((i) => i.produtoId === prod.id);
-
-    let item;
-    if (existingItem) {
-      // Update quantity
-      const novaQtd = existingItem.quantidade + parsed.data.quantidade;
-      const novoSubtotal = prod.preco * novaQtd;
-
-      [item] = await db
-        .update(comandaItem)
-        .set({
-          quantidade: novaQtd,
-          subtotal: novoSubtotal,
-        })
-        .where(eq(comandaItem.id, existingItem.id))
-        .returning();
-    } else {
-      // Insert new item
-      [item] = await db
-        .insert(comandaItem)
-        .values({
-          comandaId,
-          produtoId: prod.id,
-          quantidade: parsed.data.quantidade,
-          precoUnitario: prod.preco,
-          subtotal,
-        })
-        .returning();
-    }
-
-    const total = await recalcularTotal(comandaId);
-
-    return NextResponse.json({
-      data: {
-        item: { ...item, produto: prod },
-        total,
-      },
-    }, { status: 201 });
+    const cmd = obterExtratoComanda(comandaId);
+    if (cmd.comanda.status !== "aberta") return NextResponse.json({ code: "COMANDA_INVALIDA", error: "Comanda não está aberta" }, { status: 409 });
+    const resultado = await finalizarConsumo({
+      idempotencyKey: parsed.data.idempotencyKey,
+      itens: [{ produtoId: parsed.data.produtoId, apresentacaoId: parsed.data.apresentacaoId, quantidade: parsed.data.quantidade, comandaIntegralId: comandaId }],
+      parcelas: [], confirmacoes: parsed.data.confirmacoes,
+    });
+    return NextResponse.json({ ok: true, data: { consumo: resultado, extrato: obterExtratoComanda(comandaId), total: obterExtratoComanda(comandaId).saldoCentavos / 100 }, idempotencyKey: parsed.data.idempotencyKey }, { status: 201 });
   } catch (error) {
     if (error instanceof Error && error.message === "Unauthorized") {
       return NextResponse.json({ error: "Não autorizado" }, { status: 401 });
     }
+    if (error instanceof ErroCaixaFechado) return NextResponse.json({ ok: false, code: error.code, error: error.message, idempotencyKey }, { status: 409 });
+    if (error instanceof ErroVenda) return NextResponse.json({ ok: false, code: error.code, error: error.message, confirmacoes: error.confirmacoes, idempotencyKey }, { status: error.status });
+    if (error instanceof ErroComanda) return NextResponse.json({ ok: false, code: error.code, error: error.message, idempotencyKey }, { status: error.status });
+    if (error instanceof z.ZodError) return NextResponse.json({ ok: false, code: "VALIDACAO", error: error.errors[0].message }, { status: 400 });
     console.error("[POST /api/comandas/[id]/items]", error);
     return NextResponse.json({ error: "Erro ao adicionar item" }, { status: 500 });
   }
@@ -140,7 +84,13 @@ export async function DELETE(
     const { id } = await params;
     const { searchParams } = new URL(request.url);
     const itemId = searchParams.get("itemId");
+    const lancamentoId = searchParams.get("lancamentoId");
     const removeAll = searchParams.get("removeAll") === "true";
+
+    if (lancamentoId) {
+      const extrato = removerCobranca(Number(id), Number(lancamentoId));
+      return NextResponse.json({ data: { extrato, total: extrato.saldoCentavos / 100 } });
+    }
 
     if (!itemId) {
       return NextResponse.json({ error: "itemId é obrigatório" }, { status: 400 });
@@ -155,6 +105,7 @@ export async function DELETE(
     if (!existingItem) {
       return NextResponse.json({ error: "Item não encontrado" }, { status: 404 });
     }
+    if (existingItem.comandaId !== Number(id)) return NextResponse.json({ error: "Item não pertence à comanda" }, { status: 404 });
 
     if (!removeAll && existingItem.quantidade > 1) {
       // Decrease quantity by 1
@@ -179,6 +130,7 @@ export async function DELETE(
     if (error instanceof Error && error.message === "Unauthorized") {
       return NextResponse.json({ error: "Não autorizado" }, { status: 401 });
     }
+    if (error instanceof ErroComanda) return NextResponse.json({ code: error.code, error: error.message }, { status: error.status });
     return NextResponse.json({ error: "Erro ao remover item" }, { status: 500 });
   }
 }

@@ -3,7 +3,9 @@ import {
   useMutation,
   useQueryClient,
 } from "@tanstack/react-query";
-import type { ComandaAPI } from "@/types";
+import type { ClienteAPI, ComandaAPI } from "@/types";
+import type { ConfirmacaoEstoque } from "@/lib/domain/inventory";
+import type { FormaPagamento } from "@/db/schema";
 
 const API = "/api/comandas";
 
@@ -75,11 +77,21 @@ export function useComanda(id: number | null) {
   });
 }
 
+export function useBuscarClientes(termo: string) {
+  return useQuery({
+    queryKey: ["clientes", termo] as const,
+    queryFn: async (): Promise<ClienteAPI[]> => { const res = await fetch(`/api/clientes?q=${encodeURIComponent(termo)}`); const json = await res.json(); if (!res.ok) throw new Error(json.error); return json.data; },
+    enabled: termo.trim().length > 0,
+    staleTime: 30_000,
+  });
+}
+
 export function useCreateComanda() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async (data: {
       identificador: string;
+      telefone?: string;
       observacao?: string;
     }): Promise<ComandaAPI> => {
       const res = await fetch(API, {
@@ -130,15 +142,21 @@ export function useAddItem() {
       comandaId,
       produtoId,
       quantidade = 1,
+      apresentacaoId,
+      idempotencyKey = crypto.randomUUID(),
+      confirmacoes,
     }: {
       comandaId: number;
       produtoId: number;
       quantidade?: number;
+      apresentacaoId?: number;
+      idempotencyKey?: string;
+      confirmacoes?: ConfirmacaoEstoque[];
     }) => {
       const res = await fetch(`${API}/${comandaId}/items`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ produtoId, quantidade }),
+        body: JSON.stringify({ produtoId, apresentacaoId, quantidade, idempotencyKey, confirmacoes }),
       });
       const json = await res.json();
       if (!res.ok) throw new Error(json.error);
@@ -148,6 +166,30 @@ export function useAddItem() {
       qc.invalidateQueries({ queryKey: comandaKeys.detail(comandaId) });
       qc.invalidateQueries({ queryKey: comandaKeys.list({ status: "aberta" }) });
     },
+  });
+}
+
+export function useReceberComanda() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ comandaId, ...data }: { comandaId: number; idempotencyKey: string; valorCentavos: number; parcelas: { formaPagamento: FormaPagamento; valorCentavos: number }[]; valorRecebidoDinheiroCentavos?: number }) => {
+      const res = await fetch(`${API}/${comandaId}/recebimentos`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error);
+      return json.data;
+    },
+    onSuccess: (_, { comandaId }) => { qc.invalidateQueries({ queryKey: comandaKeys.all }); qc.invalidateQueries({ queryKey: comandaKeys.detail(comandaId) }); },
+  });
+}
+
+export function useEstornarRecebimento() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ comandaId, recebimentoId }: { comandaId: number; recebimentoId: number }) => {
+      const res = await fetch(`${API}/${comandaId}/recebimentos`, { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ recebimentoId }) });
+      const json = await res.json(); if (!res.ok) throw new Error(json.error); return json.data;
+    },
+    onSuccess: (_, { comandaId }) => { qc.invalidateQueries({ queryKey: comandaKeys.all }); qc.invalidateQueries({ queryKey: comandaKeys.detail(comandaId) }); },
   });
 }
 
@@ -173,5 +215,16 @@ export function useRemoveItem() {
       qc.invalidateQueries({ queryKey: comandaKeys.detail(comandaId) });
       qc.invalidateQueries({ queryKey: comandaKeys.list({ status: "aberta" }) });
     },
+  });
+}
+
+export function useRemoverCobranca() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ comandaId, lancamentoId }: { comandaId: number; lancamentoId: number }) => {
+      const res = await fetch(`${API}/${comandaId}/items?lancamentoId=${lancamentoId}`, { method: "DELETE" });
+      const json = await res.json(); if (!res.ok) throw new Error(json.error); return json.data;
+    },
+    onSuccess: (_, { comandaId }) => { qc.invalidateQueries({ queryKey: comandaKeys.all }); qc.invalidateQueries({ queryKey: comandaKeys.detail(comandaId) }); },
   });
 }
