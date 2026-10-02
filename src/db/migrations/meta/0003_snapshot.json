@@ -146,7 +146,7 @@
         "total": { "name": "total", "type": "real", "primaryKey": false, "notNull": true, "autoincrement": false },
         "desconto_valor": { "name": "desconto_valor", "type": "real", "primaryKey": false, "notNull": false, "autoincrement": false },
         "desconto_percentual": { "name": "desconto_percentual", "type": "real", "primaryKey": false, "notNull": false, "autoincrement": false },
-        "total_final": { "name": "total_final", "type": "real", "primaryKey": false, "notNull": true, "autoincrement": false },
+        "total_final": { "name": "total_final", "type": "real", "primaryKey": false, "notNull": false, "autoincrement": false },
         "forma_pagamento": { "name": "forma_pagamento", "type": "text", "primaryKey": false, "notNull": true, "autoincrement": false },
         "valor_recebido": { "name": "valor_recebido", "type": "real", "primaryKey": false, "notNull": false, "autoincrement": false },
         "troco": { "name": "troco", "type": "real", "primaryKey": false, "notNull": false, "autoincrement": false },
