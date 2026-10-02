@@ -69,6 +69,7 @@ export interface ProdutoApresentacaoAPI {
   unidade: UnidadeApresentacao;
   tipoSaldo: TipoSaldoEstoque;
   fatorBase: number;
+  precoCentavos: number | null;
   ativo: boolean;
   createdAt: DateISO;
 }
@@ -108,7 +109,7 @@ export interface ProdutoInput {
   tipoEstoque?: TipoEstoque;
   conteudoEmbalagemMl?: number | null;
   volumeDoseMl?: number | null;
-  apresentacoes?: { id?: number; nome: string; unidade: UnidadeApresentacao; fatorBase: number; ativo: boolean }[];
+  apresentacoes?: { id?: number; nome: string; unidade: UnidadeApresentacao; fatorBase: number; precoCentavos?: number | null; ativo: boolean }[];
 }
 
 export interface ComandaItemInput {

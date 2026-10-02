@@ -218,6 +218,7 @@ export const produtoApresentacao = sqliteTable("produto_apresentacao", {
   tipoSaldo: text("tipo_saldo", { enum: tiposSaldoEstoque }).notNull(),
   // Unidades por caixa; mililitros por litro ou dose; 1 para unidade/ml.
   fatorBase: integer("fator_base").notNull(),
+  precoCentavos: integer("preco_centavos"),
   ativo: integer("ativo", { mode: "boolean" }).notNull().default(true),
   createdAt: integer("created_at", { mode: "timestamp" }).notNull().default(sql`(unixepoch())`),
 }, (table) => ({
@@ -275,6 +276,7 @@ export const consumo = sqliteTable("consumo", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   caixaId: integer("caixa_id").notNull().references(() => caixaSessao.id),
   idempotencyKey: text("idempotency_key").notNull().unique(),
+  requestFingerprint: text("request_fingerprint"),
   status: text("status", { enum: statusConsumo }).notNull().default("concluido"),
   totalBrutoCentavos: integer("total_bruto_centavos").notNull(),
   descontoCentavos: integer("desconto_centavos").notNull().default(0),

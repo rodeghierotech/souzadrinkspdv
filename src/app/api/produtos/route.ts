@@ -20,6 +20,7 @@ const produtoSchema = z.object({
     nome: z.string().trim().min(1),
     unidade: z.enum(unidadesApresentacao),
     fatorBase: z.number().int().positive(),
+    precoCentavos: z.number().int().safe().positive().nullable().optional(),
     ativo: z.boolean().default(true),
   })).optional(),
 });
@@ -105,7 +106,7 @@ export async function POST(request: NextRequest) {
     }
     const novo = db.transaction((tx) => {
       const [criado] = tx.insert(produto).values({ nome, preco, codigoBarras: codigoBarras || null, categoria, marca: marca?.trim() || null, tipoEstoque, conteudoEmbalagemMl: conteudoEmbalagemMl ?? null, volumeDoseMl: volumeDoseMl ?? null, ativo: true }).returning().all();
-      const registros = apresentacoes.length ? tx.insert(produtoApresentacao).values(apresentacoes.map((a) => ({ produtoId: criado.id, nome: a.nome, unidade: a.unidade, tipoSaldo: ["ml", "litro", "dose"].includes(a.unidade) ? "volume_aberto_ml" as const : "unidades_fechadas" as const, fatorBase: a.fatorBase, ativo: a.ativo }))).returning().all() : [];
+      const registros = apresentacoes.length ? tx.insert(produtoApresentacao).values(apresentacoes.map((a) => ({ produtoId: criado.id, nome: a.nome, unidade: a.unidade, tipoSaldo: ["ml", "litro", "dose"].includes(a.unidade) ? "volume_aberto_ml" as const : "unidades_fechadas" as const, fatorBase: a.fatorBase, precoCentavos: a.precoCentavos ?? null, ativo: a.ativo }))).returning().all() : [];
       return { ...criado, apresentacoes: registros };
     });
     return NextResponse.json({ data: novo }, { status: 201 });

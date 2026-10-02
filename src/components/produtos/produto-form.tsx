@@ -107,7 +107,7 @@ export function ProdutoForm({
           conteudoEmbalagemMl: produto.conteudoEmbalagemMl,
           volumeDoseMl: produto.volumeDoseMl,
         });
-        setApresentacoes(apresentacoesEditaveis(produto.apresentacoes ?? []).map((a) => ({ id: a.id, nome: a.nome, unidade: a.unidade, fatorBase: a.fatorBase, ativo: true })));
+        setApresentacoes(apresentacoesEditaveis(produto.apresentacoes ?? []).map((a) => ({ id: a.id, nome: a.nome, unidade: a.unidade, fatorBase: a.fatorBase, precoCentavos: a.precoCentavos, ativo: true })));
       } else {
         reset({
           nome: "",
@@ -240,7 +240,7 @@ export function ProdutoForm({
             <div className="space-y-1.5"><Label htmlFor="conteudoEmbalagemMl">Embalagem (ml) *</Label><Input id="conteudoEmbalagemMl" type="number" min="1" step="1" {...register("conteudoEmbalagemMl", { setValueAs: (v) => v === "" ? null : Number(v) })} />{errors.conteudoEmbalagemMl && <p className="text-danger text-xs">{errors.conteudoEmbalagemMl.message}</p>}</div>
             <div className="space-y-1.5"><Label htmlFor="volumeDoseMl">Dose (ml)</Label><Input id="volumeDoseMl" type="number" min="1" step="1" {...register("volumeDoseMl", { setValueAs: (v) => v === "" ? null : Number(v) })} />{errors.volumeDoseMl && <p className="text-danger text-xs">{errors.volumeDoseMl.message}</p>}</div>
           </div>}
-          {tipoEstoque !== "sem_controle" && tipoEstoque !== "preparado" && <PresentationForm value={apresentacoes} onChange={setApresentacoes} liquido={tipoEstoque === "liquido"} />}
+          {tipoEstoque !== "sem_controle" && tipoEstoque !== "preparado" && <PresentationForm value={apresentacoes} onChange={setApresentacoes} liquido={tipoEstoque === "liquido"} precoBase={Number(watch("preco")) || 0} />}
           {tipoEstoque === "preparado" && produto && <TechnicalSheetForm produtoId={produto.id} />}
           {tipoEstoque === "preparado" && !produto && <p className="text-xs text-text-muted">Salve o produto e abra a edição para cadastrar a ficha técnica.</p>}
 

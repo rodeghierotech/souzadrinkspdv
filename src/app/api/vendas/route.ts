@@ -1,61 +1,19 @@
+import { randomUUID } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
-import { venda, vendaItem, produto } from "@/db/schema";
+import { venda, vendaItem } from "@/db/schema";
 import { eq, desc } from "drizzle-orm";
-import { z, ZodError } from "zod";
+import { ZodError } from "zod";
 import { auth } from "@/lib/auth";
 import { headers } from "next/headers";
+import { adaptarVendaLegada, ErroVenda, finalizarConsumo, type FinalizarConsumoInput } from "@/lib/services/sales-service";
+import { ErroCaixaFechado } from "@/lib/services/cash-register-service";
 
 async function checkAuth() {
   const session = await auth.api.getSession({ headers: await headers() });
   if (!session) throw new Error("Unauthorized");
   return session;
 }
-
-// ─── Cálculo de desconto — fonte única de verdade ────────────────────────────
-// Toda validação e arredondamento acontece aqui, no servidor.
-// O frontend calcula para exibição; o backend recalcula para salvar.
-
-function calcularDesconto(
-  subtotal: number,
-  descontoValor?: number,
-  descontoPercentual?: number
-): { valorDesconto: number; totalFinal: number } {
-  // Arredondar o subtotal base antes de qualquer cálculo
-  const base = Math.round(subtotal * 100) / 100;
-
-  if (descontoPercentual != null && descontoPercentual > 0) {
-    if (descontoPercentual > 100) throw new Error("Percentual de desconto não pode exceder 100%");
-    const valorDesconto = Math.round(base * descontoPercentual) / 100;
-    const totalFinal = Math.round((base - valorDesconto) * 100) / 100;
-    if (totalFinal < 0) throw new Error("Desconto maior que o total");
-    return { valorDesconto, totalFinal };
-  }
-
-  if (descontoValor != null && descontoValor > 0) {
-    const valorDesconto = Math.round(descontoValor * 100) / 100;
-    if (valorDesconto > base) throw new Error("Desconto maior que o total");
-    const totalFinal = Math.round((base - valorDesconto) * 100) / 100;
-    return { valorDesconto, totalFinal };
-  }
-
-  // Sem desconto
-  return { valorDesconto: 0, totalFinal: base };
-}
-
-const itemSchema = z.object({
-  produtoId: z.number().int().positive(),
-  quantidade: z.number().int().positive(),
-});
-
-const vendaSchema = z.object({
-  itens: z.array(itemSchema).min(1, "Pelo menos 1 item é obrigatório"),
-  formaPagamento: z.enum(["dinheiro", "cartao", "pix"]),
-  valorRecebido: z.number().positive().optional(),
-  // Desconto: apenas um pode ser fornecido por venda
-  descontoValor: z.number().min(0).optional(),
-  descontoPercentual: z.number().min(0).max(100).optional(),
-});
 
 export async function GET(request: NextRequest) {
   try {
@@ -107,124 +65,29 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
+  let idempotencyKey: string | undefined;
   try {
     await checkAuth();
-
     const body = await request.json();
-    const parsed = vendaSchema.safeParse(body);
-
-    if (!parsed.success) {
-      return NextResponse.json(
-        { error: parsed.error.errors[0].message },
-        { status: 400 }
-      );
-    }
-
-    const { itens, formaPagamento, valorRecebido, descontoValor, descontoPercentual } = parsed.data;
-
-    // Não permitir os dois tipos de desconto simultaneamente
-    if (descontoValor != null && descontoPercentual != null &&
-        descontoValor > 0 && descontoPercentual > 0) {
-      return NextResponse.json(
-        { error: "Informe apenas um tipo de desconto (valor ou percentual)" },
-        { status: 400 }
-      );
-    }
-
-    // Buscar produtos e calcular subtotal
-    const itensComProdutos = await Promise.all(
-      itens.map(async (item) => {
-        const [prod] = await db
-          .select()
-          .from(produto)
-          .where(eq(produto.id, item.produtoId))
-          .limit(1);
-
-        if (!prod) throw new Error(`Produto ${item.produtoId} não encontrado`);
-        if (!prod.ativo) throw new Error(`Produto "${prod.nome}" está inativo`);
-
-        return {
-          produto: prod,
-          quantidade: item.quantidade,
-          subtotal: Math.round(prod.preco * item.quantidade * 100) / 100,
-        };
-      })
-    );
-
-    // Subtotal = soma dos itens (arredondada)
-    const subtotal = Math.round(
-      itensComProdutos.reduce((acc, i) => acc + i.subtotal, 0) * 100
-    ) / 100;
-
-    // Calcular desconto e total final (servidor é fonte da verdade)
-    let valorDesconto = 0;
-    let totalFinal = subtotal;
-
-    try {
-      ({ valorDesconto, totalFinal } = calcularDesconto(
-        subtotal,
-        descontoValor,
-        descontoPercentual
-      ));
-    } catch (e) {
-      return NextResponse.json(
-        { error: e instanceof Error ? e.message : "Erro no desconto" },
-        { status: 400 }
-      );
-    }
-
-    // Validar valor recebido contra totalFinal (não subtotal)
-    let troco: number | null = null;
-    if (formaPagamento === "dinheiro") {
-      if (!valorRecebido || valorRecebido < totalFinal) {
-        return NextResponse.json(
-          { error: "Valor recebido insuficiente para o total final" },
-          { status: 400 }
-        );
-      }
-      troco = Math.round((valorRecebido - totalFinal) * 100) / 100;
-    }
-
-    // Inserir venda com todos os campos
-    const [novaVenda] = await db
-      .insert(venda)
-      .values({
-        total: subtotal,
-        descontoValor: (descontoValor && descontoValor > 0) ? descontoValor : null,
-        descontoPercentual: (descontoPercentual && descontoPercentual > 0) ? descontoPercentual : null,
-        totalFinal,
-        formaPagamento,
-        valorRecebido: valorRecebido ?? null,
-        troco,
-      })
-      .returning();
-
-    // Inserir itens
-    const novosItens = await db
-      .insert(vendaItem)
-      .values(
-        itensComProdutos.map((i) => ({
-          vendaId: novaVenda.id,
-          produtoId: i.produto.id,
-          nomeProduto: i.produto.nome,
-          quantidade: i.quantidade,
-          precoUnitario: i.produto.preco,
-          subtotal: i.subtotal,
-        }))
-      )
-      .returning();
-
-    return NextResponse.json(
-      { data: { ...novaVenda, itens: novosItens } },
-      { status: 201 }
-    );
+    const legado = body && typeof body === "object" && "formaPagamento" in body;
+    // Clientes antigos não mandam chave; a resposta/409 devolve a gerada para retry.
+    idempotencyKey = body?.idempotencyKey ?? request.headers.get("Idempotency-Key") ?? (legado ? randomUUID() : undefined);
+    const input = legado
+      ? adaptarVendaLegada(body, idempotencyKey!)
+      : { ...body, idempotencyKey } as FinalizarConsumoInput;
+    const resultado = await finalizarConsumo(input);
+    return NextResponse.json({ ok: true, data: resultado, idempotencyKey }, { status: 201 });
   } catch (error) {
     if (error instanceof Error && error.message === "Unauthorized") {
       return NextResponse.json({ error: "Não autorizado" }, { status: 401 });
     }
+    if (error instanceof ErroCaixaFechado) return NextResponse.json({ ok: false, code: error.code, error: error.message, idempotencyKey }, { status: 409 });
+    if (error instanceof ErroVenda) return NextResponse.json({ ok: false, code: error.code, error: error.message, confirmacoes: error.confirmacoes, idempotencyKey }, { status: error.status });
+    if (error instanceof ZodError) return NextResponse.json({ ok: false, code: "VALIDACAO", error: error.errors[0].message, details: error.errors, idempotencyKey }, { status: 400 });
+    if (error instanceof RangeError || error instanceof SyntaxError) return NextResponse.json({ ok: false, code: "VALIDACAO", error: error.message, idempotencyKey }, { status: 400 });
     console.error("[POST /api/vendas]", error);
     return NextResponse.json(
-      { error: error instanceof Error ? error.message : "Erro ao registrar venda" },
+      { error: error instanceof Error ? error.message : "Erro ao registrar venda", idempotencyKey },
       { status: 500 }
     );
   }

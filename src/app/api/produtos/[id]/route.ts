@@ -23,6 +23,7 @@ const produtoUpdateSchema = z.object({
     nome: z.string().trim().min(1),
     unidade: z.enum(unidadesApresentacao),
     fatorBase: z.number().int().positive(),
+    precoCentavos: z.number().int().safe().positive().nullable().optional(),
     ativo: z.boolean().default(true),
   })).optional(),
 });
@@ -84,7 +85,7 @@ export async function PUT(
     }
     const existentes = await db.select().from(produtoApresentacao).where(eq(produtoApresentacao.produtoId, produtoId));
     const { apresentacoes, ...campos } = parsed.data;
-    const completas = apresentacoes ?? existentes.filter((a) => a.ativo).map((a) => ({ id: a.id, nome: a.nome, unidade: a.unidade, fatorBase: a.fatorBase, ativo: a.ativo }));
+    const completas = apresentacoes ?? existentes.filter((a) => a.ativo).map((a) => ({ id: a.id, nome: a.nome, unidade: a.unidade, fatorBase: a.fatorBase, precoCentavos: a.precoCentavos, ativo: a.ativo }));
     if (apresentacoes?.some((a) => a.id && !existentes.some((e) => e.id === a.id))) {
       return NextResponse.json({ error: "Apresentação não pertence ao produto" }, { status: 400 });
     }
@@ -100,7 +101,7 @@ export async function PUT(
         const ids = apresentacoes.flatMap((a) => a.id ? [a.id] : []);
         tx.update(produtoApresentacao).set({ ativo: false }).where(ids.length ? and(eq(produtoApresentacao.produtoId, produtoId), notInArray(produtoApresentacao.id, ids)) : eq(produtoApresentacao.produtoId, produtoId)).run();
         for (const a of apresentacoes) {
-          const dados = { nome: a.nome, unidade: a.unidade, tipoSaldo: ["ml", "litro", "dose"].includes(a.unidade) ? "volume_aberto_ml" as const : "unidades_fechadas" as const, fatorBase: a.fatorBase, ativo: a.ativo };
+          const dados = { nome: a.nome, unidade: a.unidade, tipoSaldo: ["ml", "litro", "dose"].includes(a.unidade) ? "volume_aberto_ml" as const : "unidades_fechadas" as const, fatorBase: a.fatorBase, precoCentavos: a.precoCentavos, ativo: a.ativo };
           if (a.id) tx.update(produtoApresentacao).set(dados).where(and(eq(produtoApresentacao.id, a.id), eq(produtoApresentacao.produtoId, produtoId))).run();
           else tx.insert(produtoApresentacao).values({ ...dados, produtoId }).run();
         }

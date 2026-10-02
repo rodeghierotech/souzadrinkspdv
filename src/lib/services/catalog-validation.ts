@@ -6,6 +6,7 @@ export type ApresentacaoCadastro = {
   nome: string;
   unidade: UnidadeApresentacao;
   fatorBase: number;
+  precoCentavos?: number | null;
   ativo: boolean;
 };
 
@@ -27,6 +28,7 @@ export function validarCadastroEstoque(input: {
   }
   const nomes = new Set<string>();
   for (const apresentacao of input.apresentacoes) {
+    if (apresentacao.precoCentavos != null && (!Number.isSafeInteger(apresentacao.precoCentavos) || apresentacao.precoCentavos <= 0)) throw new Error("Preço da apresentação deve ser positivo em centavos inteiros seguros.");
     if (!apresentacao.nome.trim()) throw new Error("Nome da apresentação é obrigatório.");
     const nome = apresentacao.nome.trim().toLocaleLowerCase("pt-BR");
     if (nomes.has(nome)) throw new Error("Apresentação repetida.");

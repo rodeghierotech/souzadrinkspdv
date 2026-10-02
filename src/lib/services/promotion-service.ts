@@ -59,24 +59,24 @@ export function aplicarPromocao(
   precoOriginal: number,
   promo: PromocaoAtiva
 ): { precoFinal: number; valorDesconto: number } {
-  const base = Math.round(precoOriginal * 100) / 100;
+  const resultado = aplicarPromocaoCentavos(Math.round(precoOriginal * 100), promo);
+  return { precoFinal: resultado.precoFinalCentavos / 100, valorDesconto: resultado.descontoCentavos / 100 };
+}
 
-  let valorDesconto: number;
-
+/** Cálculo monetário autoritativo; evita produtos intermediários fora de safe integer. */
+export function aplicarPromocaoCentavos(precoCentavos: number, promo: PromocaoAtiva) {
+  if (!Number.isSafeInteger(precoCentavos) || precoCentavos <= 0 || !Number.isFinite(promo.valor)) throw new RangeError("Preço e promoção inválidos.");
+  let desconto: number;
   if (promo.tipo === "percentual") {
-    const pct = Math.min(Math.max(promo.valor, 0), 100);
-    valorDesconto = Math.round(base * pct) / 100;
+    const pontosBase = Math.round(Math.min(Math.max(promo.valor, 0), 100) * 100);
+    desconto = Number((BigInt(precoCentavos) * BigInt(pontosBase) + BigInt(5000)) / BigInt(10000));
   } else {
-    // tipo === "valor"
-    valorDesconto = Math.min(Math.round(promo.valor * 100) / 100, base);
+    const valor = Math.round(Math.max(0, promo.valor) * 100);
+    if (!Number.isSafeInteger(valor)) throw new RangeError("Desconto da promoção excede centavos seguros.");
+    desconto = Math.min(valor, precoCentavos);
   }
-
-  const precoFinal = Math.max(
-    Math.round((base - valorDesconto) * 100) / 100,
-    0.01 // nunca negativo nem zero
-  );
-
-  return { precoFinal, valorDesconto: Math.round((base - precoFinal) * 100) / 100 };
+  const precoFinalCentavos = Math.max(1, precoCentavos - desconto);
+  return { precoFinalCentavos, descontoCentavos: precoCentavos - precoFinalCentavos };
 }
 
 /**

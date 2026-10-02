@@ -1,0 +1,263 @@
+import { createHash } from "node:crypto";
+import { and, asc, eq } from "drizzle-orm";
+import { z } from "zod";
+import { db, type DB } from "../../db";
+import { cliente, comanda, comandaLancamento, consumo, consumoItem, consumoItemIngrediente, fichaTecnicaItem, movimentoEstoque, produto, produtoApresentacao, promocao, promocaoProduto, rateio, recebimento, recebimentoParcela, type Consumo, type Produto, type TipoSaldoEstoque } from "../../db/schema";
+import { converterApresentacao, planejarConsumoEstoque, type ConfirmacaoEstoque, type MovimentoEstoquePlanejado } from "../domain/inventory";
+import { validarRateio } from "../domain/money";
+import { exigirCaixaAberto } from "./cash-register-service";
+import { obterSaldos, registrarMovimentos, type EstoqueTx } from "./inventory-service";
+import { aplicarPromocaoCentavos, isPromocaoValida, type PromocaoAtiva } from "./promotion-service";
+
+const inteiro = z.number().int().safe();
+const positivo = inteiro.positive();
+const forma = z.enum(["dinheiro", "cartao", "pix"]);
+const novoClienteSchema = z.object({ nome: z.string().trim().min(1).max(200), telefone: z.string().trim().max(40).nullish() });
+const parteSchema = z.discriminatedUnion("destino", [
+  z.object({ destino: z.literal("pagamento_imediato"), valorCentavos: positivo }),
+  z.object({ destino: z.literal("comanda"), valorCentavos: positivo, comandaId: positivo.optional(), novoCliente: novoClienteSchema.optional() }),
+]);
+const confirmacaoSchema = z.discriminatedUnion("tipo", [
+  z.object({ tipo: z.literal("abrir_embalagem"), produtoId: positivo, quantidadeEmbalagens: positivo }),
+  z.object({ tipo: z.literal("estoque_negativo"), produtoId: positivo, tipoSaldo: z.enum(["unidades_fechadas", "volume_aberto_ml"]), deficitBase: positivo }),
+]);
+const inputSchema = z.object({
+  idempotencyKey: z.string().trim().min(1).max(200),
+  itens: z.array(z.object({ produtoId: positivo, apresentacaoId: positivo.nullish(), quantidade: positivo, rateios: z.array(parteSchema).optional() })).min(1).max(500),
+  descontoCentavos: inteiro.nonnegative().default(0),
+  descontoPercentual: z.number().finite().min(0).max(100).default(0),
+  parcelas: z.array(z.object({ formaPagamento: forma, valorCentavos: positivo })).default([]),
+  valorRecebidoDinheiroCentavos: inteiro.nonnegative().optional(),
+  confirmacoes: z.array(confirmacaoSchema).default([]),
+  // Usado exclusivamente pelo adaptador de payload legado: resolve o total dentro do tx.
+  pagamentoLegado: z.object({ formaPagamento: forma }).optional(),
+});
+export type FinalizarConsumoInput = z.input<typeof inputSchema>;
+type Pedido = z.output<typeof inputSchema>;
+type Parte = z.infer<typeof parteSchema>;
+
+export class ErroVenda extends Error {
+  constructor(readonly code: string, message: string, readonly status = 400, readonly confirmacoes: ConfirmacaoEstoque[] = []) { super(message); }
+}
+
+function seguro(valor: number, campo: string): number {
+  if (!Number.isSafeInteger(valor) || valor < 0) throw new ErroVenda("VALOR_INVALIDO", `${campo} excede inteiros seguros não negativos.`);
+  return valor;
+}
+function centavos(reais: number): number { return seguro(Math.round(reais * 100), "Preço"); }
+function soma(valores: number[]): number { return valores.reduce((a, b) => seguro(a + b, "Total"), 0); }
+function percentual(total: number, valor: number): number {
+  const pontosBase = Math.round(valor * 100);
+  if (Math.abs(valor * 100 - pontosBase) > 0.0000001) throw new ErroVenda("DESCONTO_INVALIDO", "Percentual aceita até duas casas decimais.");
+  return Number((BigInt(total) * BigInt(pontosBase) + BigInt(5000)) / BigInt(10000));
+}
+
+function normalizar(input: FinalizarConsumoInput) {
+  const pedido = inputSchema.parse(input);
+  if (pedido.descontoCentavos > 0 && pedido.descontoPercentual > 0) throw new ErroVenda("DESCONTO_INVALIDO", "Informe apenas um tipo de desconto.");
+  percentual(0, pedido.descontoPercentual);
+  if (pedido.pagamentoLegado && (pedido.parcelas.length || pedido.itens.some((i) => i.rateios !== undefined))) throw new ErroVenda("RATEIO_INVALIDO", "Pagamento legado não aceita rateio ou parcelas explícitas.");
+  for (const item of pedido.itens) {
+    if (!pedido.pagamentoLegado && item.rateios === undefined) throw new ErroVenda("RATEIO_INVALIDO", "Informe o rateio de cada item.");
+    for (const parte of item.rateios ?? []) {
+      if (parte.destino === "comanda" && Boolean(parte.comandaId) === Boolean(parte.novoCliente)) throw new ErroVenda("RATEIO_INVALIDO", "Informe comanda existente ou novo cliente para cada parte.");
+    }
+  }
+  // A ordem dos itens é material: determina o último item que recebe o resto do desconto.
+  // Confirmações autorizam o plano atual e não alteram a identidade financeira do pedido.
+  const canonico = {
+    itens: pedido.itens.map((i) => ({ produtoId: i.produtoId, apresentacaoId: i.apresentacaoId ?? null, quantidade: i.quantidade, rateios: i.rateios?.map((p) => p.destino === "pagamento_imediato" ? { destino: p.destino, valorCentavos: p.valorCentavos } : { destino: p.destino, valorCentavos: p.valorCentavos, comandaId: p.comandaId ?? null, novoCliente: p.novoCliente ? { nome: p.novoCliente.nome, telefone: p.novoCliente.telefone || null } : null }) ?? null })),
+    descontoCentavos: pedido.descontoCentavos, descontoPercentual: pedido.descontoPercentual,
+    parcelas: pedido.parcelas, valorRecebidoDinheiroCentavos: pedido.valorRecebidoDinheiroCentavos ?? null,
+    pagamentoLegado: pedido.pagamentoLegado ?? null,
+  };
+  return { pedido, requestFingerprint: createHash("sha256").update(JSON.stringify(canonico)).digest("hex") };
+}
+
+const legadoSchema = z.object({
+  itens: z.array(z.object({ produtoId: positivo, quantidade: positivo }).strict()).min(1),
+  formaPagamento: forma,
+  valorRecebido: z.number().finite().nonnegative().optional(),
+  descontoValor: z.number().finite().nonnegative().optional(),
+  descontoPercentual: z.number().finite().min(0).max(100).optional(),
+  confirmacoes: z.array(confirmacaoSchema).optional(),
+});
+export function adaptarVendaLegada(body: unknown, idempotencyKey: string): FinalizarConsumoInput {
+  if (body && typeof body === "object" && ("parcelas" in body || "pagamentoLegado" in body)) throw new ErroVenda("RATEIO_INVALIDO", "Payload legado não aceita parcelas ou pagamentoLegado explícitos.");
+  const dados = legadoSchema.parse(body);
+  return { idempotencyKey, itens: dados.itens, pagamentoLegado: { formaPagamento: dados.formaPagamento }, descontoCentavos: centavos(dados.descontoValor ?? 0), descontoPercentual: dados.descontoPercentual, valorRecebidoDinheiroCentavos: dados.formaPagamento === "dinheiro" && dados.valorRecebido !== undefined ? centavos(dados.valorRecebido) : undefined, confirmacoes: dados.confirmacoes };
+}
+
+function promocoesAtuais(tx: EstoqueTx): PromocaoAtiva[] {
+  const promos = tx.select().from(promocao).where(eq(promocao.ativo, true)).all();
+  const vinculos = tx.select().from(promocaoProduto).all();
+  return promos.map((p) => ({ ...p, produtoIds: vinculos.filter((v) => v.promocaoId === p.id).map((v) => v.produtoId) }));
+}
+
+type Demanda = { produto: Produto; tipoSaldo: TipoSaldoEstoque; quantidade: number; tipoMovimento: "venda" | "consumo_ficha" };
+function planejarEstoque(demandas: Demanda[], confirmadas: Pedido["confirmacoes"], tx: EstoqueTx) {
+  const saldos = obterSaldos(demandas.map((d) => d.produto.id), tx);
+  const movimentos: MovimentoEstoquePlanejado[] = [];
+  const exigidas: ConfirmacaoEstoque[] = [];
+  // Reservar unidades vendidas antes de considerar garrafas disponíveis para abertura.
+  for (const tipoSaldo of ["unidades_fechadas", "volume_aberto_ml"] as const) {
+    const grupos = new Map<number, Demanda[]>();
+    for (const d of demandas.filter((d) => d.tipoSaldo === tipoSaldo)) grupos.set(d.produto.id, [...(grupos.get(d.produto.id) ?? []), d]);
+    for (const [produtoId, grupo] of grupos) {
+      const p = grupo[0].produto;
+      const saldo = saldos[produtoId];
+      const total = soma(grupo.map((g) => g.quantidade));
+      const plano = tipoSaldo === "unidades_fechadas"
+        ? planejarConsumoEstoque({ produtoId, modo: "unidades", unidadesFechadas: saldo.unidadesFechadas, consumoUnidades: total, permitirNegativo: false, tipoMovimentoConsumo: "venda" })
+        : planejarConsumoEstoque({ produtoId, modo: "volume", ...saldo, consumoMl: total, embalagemMl: p.conteudoEmbalagemMl ?? 0, confirmarAbertura: false, permitirNegativo: false, tipoMovimentoConsumo: "venda" });
+      exigidas.push(...plano.confirmacoes);
+      movimentos.push(...plano.movimentos.filter((m) => m.tipoMovimento === "abertura_embalagem"));
+      for (const tipoMovimento of ["venda", "consumo_ficha"] as const) {
+        const quantidade = soma(grupo.filter((d) => d.tipoMovimento === tipoMovimento).map((d) => d.quantidade));
+        if (quantidade) movimentos.push({ produtoId, tipoSaldo, quantidadeBase: -quantidade, tipoMovimento });
+      }
+      saldos[produtoId] = tipoSaldo === "unidades_fechadas" ? { ...saldo, unidadesFechadas: plano.saldoFinal.unidadesFechadas } : plano.saldoFinal;
+    }
+  }
+  const pendentes = exigidas.filter((e) => !confirmadas.some((c) => JSON.stringify(c) === JSON.stringify(e)));
+  // Devolver o conjunto completo permite substituir a lista no próximo envio,
+  // inclusive quando uma confirmação antiga deixou de coincidir com o saldo atual.
+  if (pendentes.length) throw new ErroVenda(pendentes.some((c) => c.tipo === "abrir_embalagem") ? "ABERTURA_EMBALAGEM_NECESSARIA" : "ESTOQUE_NEGATIVO_CONFIRMAR", "Confirme as operações de estoque para concluir a venda.", 409, exigidas);
+  return movimentos;
+}
+
+function distribuirDesconto(subtotais: number[], desconto: number): number[] {
+  const total = soma(subtotais);
+  if (desconto > total) throw new ErroVenda("DESCONTO_INVALIDO", "Desconto maior que o total após promoções.");
+  if (!desconto) return subtotais;
+  const descontos = subtotais.map((valor) => Number(BigInt(valor) * BigInt(desconto) / BigInt(total)));
+  let restante = desconto - soma(descontos);
+  // Normalmente todo o resto cabe no último item; em itens de 1 centavo, respeitar
+  // seu limite e distribuir o excedente de trás para frente evita subtotal negativo.
+  for (let i = descontos.length - 1; i >= 0 && restante; i--) {
+    const adicional = Math.min(restante, subtotais[i] - descontos[i]);
+    descontos[i] += adicional;
+    restante -= adicional;
+  }
+  return subtotais.map((valor, i) => valor - descontos[i]);
+}
+
+function carregarResultado(registro: Consumo, tx: EstoqueTx, pedido: Pedido) {
+  const itens = tx.select().from(consumoItem).where(eq(consumoItem.consumoId, registro.id)).orderBy(asc(consumoItem.id)).all().map((i) => ({
+    ...i, vendaId: registro.id, precoUnitario: i.precoUnitarioCentavos / 100, subtotal: i.subtotalCentavos / 100,
+    ingredientes: tx.select().from(consumoItemIngrediente).where(eq(consumoItemIngrediente.consumoItemId, i.id)).orderBy(asc(consumoItemIngrediente.id)).all(),
+    rateios: tx.select().from(rateio).where(eq(rateio.consumoItemId, i.id)).orderBy(asc(rateio.id)).all(),
+  }));
+  const recibo = tx.select().from(recebimento).where(eq(recebimento.consumoId, registro.id)).get() ?? null;
+  const parcelas = recibo ? tx.select().from(recebimentoParcela).where(eq(recebimentoParcela.recebimentoId, recibo.id)).orderBy(asc(recebimentoParcela.id)).all() : [];
+  const dinheiroGratuitoLegado = registro.totalFinalCentavos === 0 && pedido.pagamentoLegado?.formaPagamento === "dinheiro" ? pedido.valorRecebidoDinheiroCentavos ?? null : null;
+  return {
+    ...registro, consumoId: registro.id, total: registro.totalBrutoCentavos / 100, totalFinal: registro.totalFinalCentavos / 100,
+    descontoValor: registro.descontoCentavos ? registro.descontoCentavos / 100 : null, descontoPercentual: null,
+    formaPagamento: parcelas.length === 1 ? parcelas[0].formaPagamento : parcelas.length ? "misto" as const : pedido.pagamentoLegado?.formaPagamento ?? null,
+    valorRecebido: recibo?.valorRecebidoDinheiroCentavos == null ? (dinheiroGratuitoLegado === null ? null : dinheiroGratuitoLegado / 100) : recibo.valorRecebidoDinheiroCentavos / 100,
+    troco: recibo?.trocoCentavos == null ? (dinheiroGratuitoLegado === null ? null : dinheiroGratuitoLegado / 100) : recibo.trocoCentavos / 100,
+    itens, recebimento: recibo, parcelas,
+    movimentosFisicos: tx.select().from(movimentoEstoque).where(and(eq(movimentoEstoque.origemTipo, "consumo"), eq(movimentoEstoque.origemId, registro.id))).orderBy(asc(movimentoEstoque.id)).all(),
+  };
+}
+export type FinalizarConsumoResult = ReturnType<typeof carregarResultado>;
+
+export async function finalizarConsumo(input: FinalizarConsumoInput, conexao: DB = db, agora = new Date()): Promise<FinalizarConsumoResult> {
+  const { pedido, requestFingerprint } = normalizar(input);
+  // better-sqlite3 exige callback síncrono: nenhum await dentro da transação.
+  return conexao.transaction((tx) => {
+    const existente = tx.select().from(consumo).where(eq(consumo.idempotencyKey, pedido.idempotencyKey)).get();
+    if (existente) {
+      if (existente.requestFingerprint !== requestFingerprint) throw new ErroVenda("IDEMPOTENCY_CONFLICT", "Esta chave já foi usada com outros dados de consumo.", 409);
+      return carregarResultado(existente, tx, pedido);
+    }
+    const caixa = exigirCaixaAberto(tx, agora);
+    const promos = promocoesAtuais(tx);
+    const demandas: Demanda[] = [];
+    const itens = pedido.itens.map((item) => {
+      const p = tx.select().from(produto).where(eq(produto.id, item.produtoId)).get();
+      if (!p?.ativo) throw new ErroVenda("PRODUTO_INVALIDO", `Produto ${item.produtoId} não encontrado ou inativo.`);
+      const a = item.apresentacaoId ? tx.select().from(produtoApresentacao).where(and(eq(produtoApresentacao.id, item.apresentacaoId), eq(produtoApresentacao.produtoId, p.id))).get() : undefined;
+      if (item.apresentacaoId && !a?.ativo) throw new ErroVenda("APRESENTACAO_INVALIDA", "Apresentação ativa não encontrada para o produto.");
+      const quantidadeBase = a ? converterApresentacao(a, item.quantidade) : item.quantidade;
+      const preco = a?.precoCentavos ?? centavos(p.preco);
+      if (!Number.isSafeInteger(preco) || preco <= 0) throw new ErroVenda("PRECO_INVALIDO", "Preço deve ser positivo em centavos seguros.");
+      const precoPromocional = promos.filter((promo) => promo.produtoIds.includes(p.id) && isPromocaoValida(promo, agora))
+        .reduce((menor, promo) => Math.min(menor, aplicarPromocaoCentavos(preco, promo).precoFinalCentavos), preco);
+      const ingredientes: { ingredienteId: number; nomeIngrediente: string; quantidadeMl: number }[] = [];
+      if (p.tipoEstoque === "unidade" || p.tipoEstoque === "liquido") {
+        const tipoSaldo = a?.tipoSaldo ?? "unidades_fechadas";
+        if (p.tipoEstoque === "unidade" && tipoSaldo !== "unidades_fechadas") throw new ErroVenda("APRESENTACAO_INVALIDA", "Produto por unidade exige unidades fechadas.");
+        demandas.push({ produto: p, tipoSaldo, quantidade: quantidadeBase, tipoMovimento: "venda" });
+      } else if (p.tipoEstoque === "preparado") {
+        if (a && a.tipoSaldo !== "unidades_fechadas") throw new ErroVenda("APRESENTACAO_INVALIDA", "Preparado exige apresentação em unidades.");
+        const ficha = tx.select().from(fichaTecnicaItem).where(eq(fichaTecnicaItem.produtoPreparadoId, p.id)).orderBy(asc(fichaTecnicaItem.id)).all();
+        if (!ficha.length) throw new ErroVenda("FICHA_INVALIDA", "Produto preparado exige ficha técnica.");
+        for (const componente of ficha) {
+          const ingrediente = tx.select().from(produto).where(eq(produto.id, componente.ingredienteId)).get();
+          if (!ingrediente?.ativo || ingrediente.tipoEstoque !== "liquido" || ingrediente.id === p.id) throw new ErroVenda("FICHA_INVALIDA", "Ingrediente ativo líquido não encontrado.");
+          const quantidadeMl = seguro(componente.quantidadeMl * quantidadeBase, "Volume de ingrediente");
+          ingredientes.push({ ingredienteId: ingrediente.id, nomeIngrediente: ingrediente.nome, quantidadeMl });
+          demandas.push({ produto: ingrediente, tipoSaldo: "volume_aberto_ml", quantidade: quantidadeMl, tipoMovimento: "consumo_ficha" });
+        }
+      }
+      return { input: item, produto: p, apresentacaoId: a?.id ?? null, preco, bruto: seguro(preco * item.quantidade, "Subtotal bruto"), promocional: seguro(precoPromocional * item.quantidade, "Subtotal promocional"), ingredientes };
+    });
+    const bruto = soma(itens.map((i) => i.bruto));
+    const aposPromocoes = soma(itens.map((i) => i.promocional));
+    const descontoManual = pedido.descontoPercentual ? percentual(aposPromocoes, pedido.descontoPercentual) : pedido.descontoCentavos;
+    const finais = distribuirDesconto(itens.map((i) => i.promocional), descontoManual);
+    const totalFinal = soma(finais);
+    const partes = itens.map((i, indice): Parte[] => pedido.pagamentoLegado ? (finais[indice] ? [{ destino: "pagamento_imediato", valorCentavos: finais[indice] }] : []) : i.input.rateios!);
+    partes.forEach((lista, i) => {
+      if (finais[i] === 0 && lista.length === 0) return;
+      try { validarRateio(finais[i], lista.map((p) => p.valorCentavos)); }
+      catch (error) { throw new ErroVenda("RATEIO_INVALIDO", (error as Error).message); }
+    });
+    const imediato = soma(partes.flat().filter((p) => p.destino === "pagamento_imediato").map((p) => p.valorCentavos));
+    const parcelas = pedido.pagamentoLegado ? (imediato ? [{ formaPagamento: pedido.pagamentoLegado.formaPagamento, valorCentavos: imediato }] : []) : pedido.parcelas;
+    if (soma(parcelas.map((p) => p.valorCentavos)) !== imediato) throw new ErroVenda("PAGAMENTO_INVALIDO", "Parcelas devem somar somente o pagamento imediato.");
+    const dinheiro = soma(parcelas.filter((p) => p.formaPagamento === "dinheiro").map((p) => p.valorCentavos));
+    if (dinheiro && (pedido.valorRecebidoDinheiroCentavos === undefined || pedido.valorRecebidoDinheiroCentavos < dinheiro)) throw new ErroVenda("PAGAMENTO_INVALIDO", "Valor recebido em dinheiro insuficiente.");
+    const dinheiroGratuitoLegado = totalFinal === 0 && pedido.pagamentoLegado?.formaPagamento === "dinheiro";
+    if (!dinheiro && pedido.valorRecebidoDinheiroCentavos !== undefined && !dinheiroGratuitoLegado) throw new ErroVenda("PAGAMENTO_INVALIDO", "Valor recebido em dinheiro exige parcela em dinheiro.");
+    const movimentos = planejarEstoque(demandas, pedido.confirmacoes, tx);
+    const registro = tx.insert(consumo).values({ caixaId: caixa.id, idempotencyKey: pedido.idempotencyKey, requestFingerprint, totalBrutoCentavos: bruto, descontoCentavos: bruto - totalFinal, totalFinalCentavos: totalFinal, createdAt: agora }).returning().get();
+    const novasComandas = new Map<string, number>();
+    for (const [indice, item] of itens.entries()) {
+      const itemSalvo = tx.insert(consumoItem).values({ consumoId: registro.id, produtoId: item.produto.id, apresentacaoId: item.apresentacaoId, nomeProduto: item.produto.nome, quantidade: item.input.quantidade, precoUnitarioCentavos: item.preco, subtotalCentavos: finais[indice], createdAt: agora }).returning().get();
+      if (item.ingredientes.length) tx.insert(consumoItemIngrediente).values(item.ingredientes.map((i) => ({ ...i, consumoItemId: itemSalvo.id, createdAt: agora }))).run();
+      for (const parte of partes[indice]) {
+        let comandaId: number | null = null;
+        let comandaLancamentoId: number | null = null;
+        if (parte.destino === "comanda") {
+          comandaId = parte.comandaId ?? null;
+          if (parte.novoCliente) {
+            const chaveCliente = JSON.stringify({ nome: parte.novoCliente.nome, telefone: parte.novoCliente.telefone || null });
+            comandaId = novasComandas.get(chaveCliente) ?? null;
+            if (!comandaId) {
+              const pessoa = tx.insert(cliente).values({ nome: parte.novoCliente.nome, telefone: parte.novoCliente.telefone || null, createdAt: agora, updatedAt: agora }).returning().get();
+              const conta = tx.insert(comanda).values({ clienteId: pessoa.id, identificador: pessoa.nome, createdAt: agora }).returning().get();
+              comandaId = conta.id;
+              novasComandas.set(chaveCliente, conta.id);
+            }
+          }
+          const conta = tx.select().from(comanda).where(eq(comanda.id, comandaId!)).get();
+          if (!conta || conta.status !== "aberta") throw new ErroVenda("COMANDA_INVALIDA", "Comanda aberta não encontrada.");
+          if (conta.clienteId && !tx.select().from(cliente).where(and(eq(cliente.id, conta.clienteId), eq(cliente.ativo, true))).get()) throw new ErroVenda("CLIENTE_INVALIDO", "Cliente da comanda está inativo.");
+          const lancamento = tx.insert(comandaLancamento).values({ comandaId: conta.id, tipo: "debito", valorCentavos: parte.valorCentavos, descricao: item.produto.nome, origemTipo: "consumo", origemId: registro.id, createdAt: agora }).returning().get();
+          comandaLancamentoId = lancamento.id;
+          tx.update(comanda).set({ total: seguro(centavos(conta.total) + parte.valorCentavos, "Total da comanda") / 100 }).where(eq(comanda.id, conta.id)).run();
+        }
+        tx.insert(rateio).values({ consumoItemId: itemSalvo.id, destino: parte.destino, valorCentavos: parte.valorCentavos, comandaId, comandaLancamentoId, createdAt: agora }).run();
+      }
+    }
+    registrarMovimentos(movimentos.map((m) => ({ ...m, origemTipo: "consumo", origemId: registro.id })), tx);
+    if (imediato) {
+      const recibo = tx.insert(recebimento).values({ caixaId: caixa.id, consumoId: registro.id, idempotencyKey: `consumo:${pedido.idempotencyKey}`, totalCentavos: imediato, valorRecebidoDinheiroCentavos: dinheiro ? pedido.valorRecebidoDinheiroCentavos : null, trocoCentavos: dinheiro ? pedido.valorRecebidoDinheiroCentavos! - dinheiro : null, status: "confirmado", createdAt: agora }).returning().get();
+      tx.insert(recebimentoParcela).values(parcelas.map((p) => ({ ...p, recebimentoId: recibo.id }))).run();
+    }
+    return carregarResultado(registro, tx, pedido);
+  }, { behavior: "immediate" });
+}
