@@ -15,8 +15,14 @@ function formatarReais(valorCentavos: ValorCentavos): string {
 
 export function dividirIgualmente(totalCentavos: ValorCentavos, partes: number): ValorCentavos[] {
   exigirInteiroNaoNegativo(totalCentavos, "O total");
+  if (totalCentavos <= 0) {
+    throw new RangeError("O total deve ser positivo para dividir em centavos.");
+  }
   if (!Number.isSafeInteger(partes) || partes <= 0) {
     throw new RangeError("A quantidade de partes deve ser um inteiro positivo.");
+  }
+  if (totalCentavos < partes) {
+    throw new RangeError("O total deve ter ao menos um centavo para cada parte.");
   }
 
   const valorBase = Math.floor(totalCentavos / partes);

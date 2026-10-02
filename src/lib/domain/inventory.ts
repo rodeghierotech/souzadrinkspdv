@@ -40,16 +40,43 @@ export type PlanoEstoque = {
   saldoFinal: { unidadesFechadas: number; volumeAbertoMl: number };
 };
 
+function exigirInteiroSeguro(valor: number, nome: string): void {
+  if (!Number.isSafeInteger(valor)) {
+    throw new RangeError(`${nome} deve ser um inteiro seguro.`);
+  }
+}
+
 function exigirInteiroNaoNegativo(valor: number, nome: string): void {
-  if (!Number.isSafeInteger(valor) || valor < 0) {
+  exigirInteiroSeguro(valor, nome);
+  if (valor < 0) {
     throw new RangeError(`${nome} deve ser um inteiro não negativo.`);
   }
 }
 
 function exigirInteiroPositivo(valor: number, nome: string): void {
-  if (!Number.isSafeInteger(valor) || valor <= 0) {
+  exigirInteiroSeguro(valor, nome);
+  if (valor <= 0) {
     throw new RangeError(`${nome} deve ser um inteiro positivo.`);
   }
+}
+
+function resultadoSeguro(valor: number, operacao: string): number {
+  if (!Number.isSafeInteger(valor)) {
+    throw new RangeError(`O resultado de ${operacao} excede o limite de inteiro seguro.`);
+  }
+  return valor;
+}
+
+function somarSeguro(a: number, b: number, operacao: string): number {
+  return resultadoSeguro(a + b, operacao);
+}
+
+function subtrairSeguro(a: number, b: number, operacao: string): number {
+  return resultadoSeguro(a - b, operacao);
+}
+
+function multiplicarSeguro(a: number, b: number, operacao: string): number {
+  return resultadoSeguro(a * b, operacao);
 }
 
 function exigirProdutoId(produtoId: number): void {
@@ -75,22 +102,18 @@ export function converterApresentacao(
     throw new RangeError("A unidade litro deve usar fatorBase 1000.");
   }
 
-  const convertido = apresentacao.fatorBase * quantidade;
-  if (!Number.isSafeInteger(convertido)) {
-    throw new RangeError("A quantidade convertida excede o limite de inteiro seguro.");
-  }
-  return convertido;
+  return multiplicarSeguro(apresentacao.fatorBase, quantidade, "a conversão da apresentação");
 }
 
 export function planejarConsumoEstoque(input: PlanejarConsumoEstoqueInput): PlanoEstoque {
   exigirProdutoId(input.produtoId);
-  exigirInteiroNaoNegativo(input.unidadesFechadas, "O saldo de unidades fechadas");
+  exigirInteiroSeguro(input.unidadesFechadas, "O saldo de unidades fechadas");
   const movimentos: MovimentoEstoquePlanejado[] = [];
   const confirmacoes: ConfirmacaoEstoque[] = [];
 
   if (input.modo === "unidades") {
     exigirInteiroPositivo(input.consumoUnidades, "O consumo em unidades");
-    const saldoFinal = input.unidadesFechadas - input.consumoUnidades;
+    const saldoFinal = subtrairSeguro(input.unidadesFechadas, input.consumoUnidades, "o saldo de unidades fechadas");
     movimentos.push({
       produtoId: input.produtoId,
       tipoSaldo: "unidades_fechadas",
@@ -108,15 +131,22 @@ export function planejarConsumoEstoque(input: PlanejarConsumoEstoqueInput): Plan
     return { movimentos, confirmacoes, saldoFinal: { unidadesFechadas: saldoFinal, volumeAbertoMl: 0 } };
   }
 
-  exigirInteiroNaoNegativo(input.volumeAbertoMl, "O saldo de volume aberto");
+  exigirInteiroSeguro(input.volumeAbertoMl, "O saldo de volume aberto");
   exigirInteiroPositivo(input.consumoMl, "O consumo em ml");
   exigirInteiroPositivo(input.embalagemMl, "O volume da embalagem");
 
-  const deficitInicial = Math.max(0, input.consumoMl - input.volumeAbertoMl);
+  const deficitInicial = input.consumoMl > input.volumeAbertoMl
+    ? subtrairSeguro(input.consumoMl, input.volumeAbertoMl, "o déficit de volume")
+    : 0;
+  const embalagensDisponiveis = Math.max(0, input.unidadesFechadas);
   const quantidadeEmbalagens = Math.min(
-    input.unidadesFechadas,
+    embalagensDisponiveis,
     Math.ceil(deficitInicial / input.embalagemMl),
   );
+  const volumeEmbalagens = multiplicarSeguro(quantidadeEmbalagens, input.embalagemMl, "o volume das embalagens abertas");
+  const volumeDisponivel = somarSeguro(input.volumeAbertoMl, volumeEmbalagens, "a soma do volume disponível");
+  const saldoFinalUnidades = subtrairSeguro(input.unidadesFechadas, quantidadeEmbalagens, "o saldo de unidades fechadas");
+  const saldoFinalVolume = subtrairSeguro(volumeDisponivel, input.consumoMl, "o saldo de volume aberto");
 
   if (quantidadeEmbalagens > 0) {
     movimentos.push(
@@ -129,7 +159,7 @@ export function planejarConsumoEstoque(input: PlanejarConsumoEstoqueInput): Plan
       {
         produtoId: input.produtoId,
         tipoSaldo: "volume_aberto_ml",
-        quantidadeBase: quantidadeEmbalagens * input.embalagemMl,
+        quantidadeBase: volumeEmbalagens,
         tipoMovimento: "abertura_embalagem",
       },
     );
@@ -142,8 +172,7 @@ export function planejarConsumoEstoque(input: PlanejarConsumoEstoqueInput): Plan
     }
   }
 
-  const volumeDisponivel = input.volumeAbertoMl + quantidadeEmbalagens * input.embalagemMl;
-  const deficitFinal = Math.max(0, input.consumoMl - volumeDisponivel);
+  const deficitFinal = saldoFinalVolume < 0 ? -saldoFinalVolume : 0;
   if (deficitFinal > 0 && !input.permitirNegativo) {
     confirmacoes.push({
       tipo: "estoque_negativo",
@@ -163,8 +192,8 @@ export function planejarConsumoEstoque(input: PlanejarConsumoEstoqueInput): Plan
     movimentos,
     confirmacoes,
     saldoFinal: {
-      unidadesFechadas: input.unidadesFechadas - quantidadeEmbalagens,
-      volumeAbertoMl: volumeDisponivel - input.consumoMl,
+      unidadesFechadas: saldoFinalUnidades,
+      volumeAbertoMl: saldoFinalVolume,
     },
   };
 }
