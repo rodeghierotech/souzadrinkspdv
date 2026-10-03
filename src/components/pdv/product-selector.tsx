@@ -3,6 +3,9 @@
 import { useState, useCallback, useRef } from "react";
 import { useProdutos } from "@/hooks/use-produtos";
 import { useAddItem } from "@/hooks/use-comandas";
+import { ErroItemComandaApi } from "@/lib/command-item-request";
+import type { ConfirmacaoEstoque } from "@/lib/domain/inventory";
+import { StockConfirmationModal } from "./stock-confirmation-modal";
 import { useBarcodeScanner } from "@/hooks/use-barcode";
 import { toast } from "sonner";
 import { Input } from "@/components/ui/input";
@@ -23,15 +26,19 @@ const CATEGORIAS = [
 
 interface ProductSelectorProps {
   comandaId: number | null;
+  mutationsEnabled?: boolean;
 }
 
-export function ProductSelector({ comandaId }: ProductSelectorProps) {
+export function ProductSelector({ comandaId, mutationsEnabled = true }: ProductSelectorProps) {
   const [search, setSearch] = useState("");
   const [categoria, setCategoria] = useState("todos");
   const [adding, setAdding] = useState<number | null>(null);
   const [lastAdded, setLastAdded] = useState<number | null>(null);
   const [scannedBarcode, setScannedBarcode] = useState<string | null>(null);
   const [showCadastroRapido, setShowCadastroRapido] = useState(false);
+  const [confirmacoes, setConfirmacoes] = useState<ConfirmacaoEstoque[]>([]);
+  const [pendente, setPendente] = useState<ProdutoAPI | null>(null);
+  const [apresentacaoPendente, setApresentacaoPendente] = useState<number | undefined>();
   const searchRef = useRef<HTMLInputElement>(null);
 
   const { data: produtos = [], isLoading, isError } = useProdutos({
@@ -42,7 +49,8 @@ export function ProductSelector({ comandaId }: ProductSelectorProps) {
   const addItemMutation = useAddItem();
 
   const handleAddProduct = useCallback(
-    async (produto: ProdutoAPI) => {
+    async (produto: ProdutoAPI, apresentacaoId?: number) => {
+      if (!mutationsEnabled) { toast.error("Abra o caixa antes de adicionar consumos."); return; }
       if (!comandaId) {
         toast.error("Selecione ou crie uma comanda primeiro", { id: "no-comanda" });
         return;
@@ -54,6 +62,7 @@ export function ProductSelector({ comandaId }: ProductSelectorProps) {
         await addItemMutation.mutateAsync({
           comandaId,
           produtoId: produto.id,
+          apresentacaoId,
           quantidade: 1,
         });
 
@@ -66,12 +75,13 @@ export function ProductSelector({ comandaId }: ProductSelectorProps) {
           position: "bottom-center",
         });
       } catch (err) {
+        if (err instanceof ErroItemComandaApi && err.status === 409 && err.confirmacoes?.length) { setPendente(produto); setApresentacaoPendente(apresentacaoId); setConfirmacoes(err.confirmacoes); return; }
         toast.error(err instanceof Error ? err.message : "Erro ao adicionar");
       } finally {
         setAdding(null);
       }
     },
-    [comandaId, adding, addItemMutation]
+    [comandaId, mutationsEnabled, adding, addItemMutation]
   );
 
   // USB/Bluetooth barcode scanner
@@ -99,6 +109,16 @@ export function ProductSelector({ comandaId }: ProductSelectorProps) {
   });
 
   const noComanda = !comandaId;
+  const confirmar = async (aceitas: ConfirmacaoEstoque[]) => {
+    if (!comandaId || !pendente) return;
+    try {
+      await addItemMutation.mutateAsync({ comandaId, produtoId: pendente.id, apresentacaoId: apresentacaoPendente, quantidade: 1, confirmacoes: aceitas });
+      toast.success(`+1 ${pendente.nome}`); setConfirmacoes([]); setPendente(null); setApresentacaoPendente(undefined);
+    } catch (err) {
+      if (err instanceof ErroItemComandaApi && err.status === 409 && err.confirmacoes?.length) { setConfirmacoes(err.confirmacoes); return; }
+      toast.error(err instanceof Error ? err.message : "Erro ao confirmar estoque");
+    }
+  };
 
   return (
     <div className="flex flex-col h-full overflow-hidden">
@@ -181,13 +201,11 @@ export function ProductSelector({ comandaId }: ProductSelectorProps) {
             {produtos.map((produto) => {
               const isAdding = adding === produto.id;
               const wasAdded = lastAdded === produto.id;
-              const disabled = isAdding || noComanda;
+              const disabled = isAdding || noComanda || !mutationsEnabled;
 
               return (
-                <button
+                <div
                   key={produto.id}
-                  onClick={() => handleAddProduct(produto)}
-                  disabled={disabled}
                   className={cn(
                     "relative p-3 rounded-xl border text-left transition-all duration-150 overflow-hidden",
                     "select-none focus:outline-none focus-visible:ring-1 focus-visible:ring-gold/40",
@@ -196,7 +214,7 @@ export function ProductSelector({ comandaId }: ProductSelectorProps) {
                     // states
                     wasAdded
                       ? "bg-success/10 border-success/40"
-                      : noComanda
+                      : disabled
                       ? "bg-surface-elevated border-border opacity-60 cursor-not-allowed"
                       : "bg-surface-elevated border-border hover:border-gold/30 hover:bg-surface-hover cursor-pointer"
                   )}
@@ -226,16 +244,17 @@ export function ProductSelector({ comandaId }: ProductSelectorProps) {
                     </div>
 
                     {/* Name */}
-                    <p className="text-text-primary text-xs font-semibold leading-tight line-clamp-2 mb-2 min-h-[2.5em]">
+                    <button disabled={disabled} className="w-full text-left" onClick={() => handleAddProduct(produto)}><p className="text-text-primary text-xs font-semibold leading-tight line-clamp-2 mb-2 min-h-[2.5em]">
                       {produto.nome}
                     </p>
 
                     {/* Price - prominent */}
                     <p className="text-gold font-bold font-mono text-base leading-none">
                       {formatCurrency(produto.preco)}
-                    </p>
+                    </p></button>
+                    {(produto.apresentacoes ?? []).filter((a) => a.ativo).length > 0 && <div className="flex flex-wrap gap-1 mt-2">{produto.apresentacoes!.filter((a) => a.ativo).map((a) => <button key={a.id} disabled={disabled} onClick={() => handleAddProduct(produto, a.id)} className="text-[10px] px-1.5 py-1 rounded border border-gold/20 text-gold disabled:opacity-40">{a.nome}</button>)}</div>}
                   </div>
-                </button>
+                </div>
               );
             })}
           </div>
@@ -255,6 +274,7 @@ export function ProductSelector({ comandaId }: ProductSelectorProps) {
           await handleAddProduct(produto as unknown as ProdutoAPI);
         }}
       />
+      <StockConfirmationModal open={confirmacoes.length > 0} confirmacoes={confirmacoes} nomes={pendente ? { [pendente.id]: pendente.nome } : {}} onDismiss={() => { setConfirmacoes([]); setPendente(null); setApresentacaoPendente(undefined); }} onConfirm={confirmar} pending={addItemMutation.isPending} />
     </div>
   );
 }

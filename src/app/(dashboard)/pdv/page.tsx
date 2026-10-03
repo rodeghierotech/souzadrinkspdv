@@ -12,12 +12,15 @@ import { RefreshCw, LayoutGrid, Zap, ClipboardList, ShoppingCart, X } from "luci
 import Link from "next/link";
 import type { ComandaAPI } from "@/types";
 import { cn, formatCurrency } from "@/lib/utils";
+import { useCaixaAtual } from "@/hooks/use-caixa";
 
 // Tabs para mobile: lista | produtos | detalhe
 type MobileTab = "lista" | "produtos" | "detalhe";
 
 export default function PDVPage() {
   const { data: comandas = [], isLoading, refetch, isFetching } = useComandasAbertas();
+  const { data: caixaAtual, isLoading: caixaLoading } = useCaixaAtual();
+  const caixaAberto = caixaAtual?.sessao.status === "aberto";
 
   const [selectedId, setSelectedId]     = useState<number | null>(null);
   const [showNovaComanda, setShowNovaComanda] = useState(false);
@@ -61,9 +64,9 @@ export default function PDVPage() {
 
           {/* Stats — esconder em telas muito pequenas */}
           <div className="hidden sm:flex items-center gap-1.5 ml-1">
-            <div className="w-1.5 h-1.5 rounded-full bg-success animate-pulse" />
+            <div className={cn("w-1.5 h-1.5 rounded-full", caixaAberto ? "bg-success animate-pulse" : "bg-danger")} />
             <span className="text-text-muted text-xs">
-              {comandas.length} aberta{comandas.length !== 1 ? "s" : ""}
+              {caixaLoading ? "Caixa..." : caixaAberto ? "Caixa aberto" : "Caixa fechado"} · {comandas.length} aberta{comandas.length !== 1 ? "s" : ""}
             </span>
           </div>
           {totalAberto > 0 && (
@@ -86,6 +89,7 @@ export default function PDVPage() {
           </Button>
         </div>
       </header>
+      {!caixaLoading && !caixaAberto && <div className="shrink-0 px-4 py-2 bg-danger/8 border-b border-danger/20 text-xs text-danger">Caixa fechado: consultas continuam disponíveis, mas consumos e recebimentos estão bloqueados. <Link href="/caixa" className="font-semibold underline">Abrir caixa</Link></div>}
 
       {/* ── Mobile: Tab Bar ── */}
       <div className="lg:hidden flex border-b border-border shrink-0">
@@ -180,7 +184,7 @@ export default function PDVPage() {
           mobileTab === "produtos" ? "flex flex-1" : "hidden lg:flex lg:flex-1"
         )}>
           {/* Banner removido daqui — ProductSelector já exibe internamente */}
-          <ProductSelector comandaId={selectedId} />
+          <ProductSelector comandaId={selectedId} mutationsEnabled={caixaAberto} />
         </div>
 
         {/* COL 3 — Detalhe da comanda */}
@@ -195,6 +199,7 @@ export default function PDVPage() {
               comanda={selectedComanda}
               onClose={() => { setSelectedId(null); setMobileTab("lista"); }}
               onFechada={handleFechada}
+              mutationsEnabled={caixaAberto}
             />
           ) : (
             <div className="flex-1 flex flex-col items-center justify-center text-center p-6 gap-3">

@@ -93,7 +93,9 @@ export function ReceiptModal({ open, venda, onClose }: ReceiptModalProps) {
   <div class="row total"><span>TOTAL</span><span>${formatCurrency(venda.total)}</span></div>
   `}
   <div class="divider"></div>
-  <div class="row"><span>Pagamento:</span><span class="bold">${FORMA_LABEL[venda.formaPagamento] ?? venda.formaPagamento}</span></div>
+  <div class="row"><span>Pagamento:</span><span class="bold">${venda.formaPagamento ? (FORMA_LABEL[venda.formaPagamento] ?? venda.formaPagamento) : "Anotado em comanda"}</span></div>
+  ${(venda.parcelas ?? []).map((p) => `<div class="row indent"><span>${FORMA_LABEL[p.formaPagamento] ?? p.formaPagamento}</span><span>${formatCurrency(p.valorCentavos / 100)}</span></div>`).join("")}
+  ${(venda.detalhesRateio ?? []).map((p) => `<div class="row"><span>${p.tipo === "imediato" ? "Pago agora" : p.label}</span><span>${formatCurrency(p.valorCentavos / 100)}</span></div>`).join("")}
   ${venda.valorRecebido != null ? `
   <div class="row"><span>Valor recebido:</span><span>${formatCurrency(venda.valorRecebido)}</span></div>
   <div class="row troco"><span>TROCO:</span><span>${formatCurrency(venda.troco ?? 0)}</span></div>` : ""}
@@ -208,7 +210,7 @@ export function ReceiptModal({ open, venda, onClose }: ReceiptModalProps) {
           <div className="space-y-0.5 text-sm">
             <div className="flex justify-between">
               <span className="text-gray-600">Pagamento:</span>
-              <span className="font-semibold">{FORMA_LABEL[venda.formaPagamento] ?? venda.formaPagamento}</span>
+              <span className="font-semibold">{venda.formaPagamento ? (FORMA_LABEL[venda.formaPagamento] ?? venda.formaPagamento) : "Anotado em comanda"}</span>
             </div>
             {venda.valorRecebido != null && (
               <>
@@ -222,7 +224,10 @@ export function ReceiptModal({ open, venda, onClose }: ReceiptModalProps) {
                 </div>
               </>
             )}
+            {(venda.parcelas ?? []).map((parcela, indice) => <div key={indice} className="flex justify-between text-xs pl-2"><span className="text-gray-500">{FORMA_LABEL[parcela.formaPagamento] ?? parcela.formaPagamento}</span><span>{formatCurrency(parcela.valorCentavos / 100)}</span></div>)}
           </div>
+
+          {(venda.detalhesRateio?.length ?? 0) > 0 && <><div className="border-t border-dashed border-gray-400 my-2" /><div className="text-xs font-bold mb-1 uppercase tracking-wide">Divisão por clientes</div>{venda.detalhesRateio!.map((parte, indice) => <div key={indice} className="flex justify-between text-xs py-0.5"><span>{parte.tipo === "imediato" ? "Pago agora" : parte.label}</span><span>{formatCurrency(parte.valorCentavos / 100)}</span></div>)}</>}
 
           <div className="border-t-2 border-gray-800 my-2" />
 

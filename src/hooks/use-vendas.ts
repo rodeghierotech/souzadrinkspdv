@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { FormaPagamento } from "@/db/schema";
+import type { ConfirmacaoEstoque } from "@/lib/domain/inventory";
 
 const API = "/api/vendas";
 
@@ -18,6 +19,29 @@ export interface VendaPayload {
   valorRecebido?: number;
   descontoValor?: number;
   descontoPercentual?: number;
+  confirmacoes?: ConfirmacaoEstoque[];
+}
+
+export type RateioVendaPayload =
+  | { destino: "pagamento_imediato"; valorCentavos: number }
+  | { destino: "comanda"; valorCentavos: number; comandaId: number }
+  | { destino: "comanda"; valorCentavos: number; novoCliente: { nome: string; telefone?: string | null } };
+
+export interface VendaIntegradaPayload {
+  idempotencyKey: string;
+  itens: { produtoId: number; apresentacaoId?: number | null; quantidade: number; rateios: RateioVendaPayload[] }[];
+  descontoCentavos?: number;
+  descontoPercentual?: number;
+  parcelas: { formaPagamento: FormaPagamento; valorCentavos: number }[];
+  valorRecebidoDinheiroCentavos?: number;
+  confirmacoes?: ConfirmacaoEstoque[];
+}
+
+export class ErroVendaApi extends Error {
+  readonly code?: string; readonly confirmacoes?: ConfirmacaoEstoque[]; readonly idempotencyKey?: string; readonly status: number;
+  constructor(payload: { error?: string; code?: string; confirmacoes?: ConfirmacaoEstoque[]; idempotencyKey?: string }, status: number) {
+    super(payload.error || "Erro ao registrar venda"); this.code = payload.code; this.confirmacoes = payload.confirmacoes; this.idempotencyKey = payload.idempotencyKey; this.status = status;
+  }
 }
 
 export interface VendaItemAPI {
@@ -38,15 +62,22 @@ export interface VendaAPI {
   descontoPercentual: number | null;
   /** Total que o cliente paga (total - desconto) */
   totalFinal: number | null;
-  formaPagamento: FormaPagamento;
+  formaPagamento: FormaPagamento | "misto" | null;
   valorRecebido: number | null;
   troco: number | null;
   createdAt: string | null;
   itens: VendaItemAPI[];
+  consumoId?: number;
+  parcelas?: { formaPagamento: FormaPagamento; valorCentavos: number }[];
+  recebimento?: { totalCentavos: number; valorRecebidoDinheiroCentavos: number | null; trocoCentavos: number | null } | null;
+  detalhesRateio?: { label: string; tipo: "imediato" | "comanda"; valorCentavos: number }[];
 }
 
 export interface CartItem {
+  cartKey: string;
   produtoId: number;
+  apresentacaoId?: number | null;
+  apresentacaoNome?: string | null;
   nome: string;
   /** Preço original sem promoção */
   preco: number;
@@ -119,14 +150,14 @@ export function useVendas() {
 export function useFinalizarVenda() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async (payload: VendaPayload): Promise<VendaAPI> => {
+    mutationFn: async (payload: VendaPayload | VendaIntegradaPayload): Promise<VendaAPI> => {
       const res = await fetch(API, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });
       const json = await res.json();
-      if (!res.ok) throw new Error(json.error ?? "Erro ao registrar venda");
+      if (!res.ok) throw new ErroVendaApi(json, res.status);
       return json.data;
     },
     onSuccess: () => {

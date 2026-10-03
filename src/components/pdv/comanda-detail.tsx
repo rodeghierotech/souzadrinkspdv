@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { QuantityControl } from "@/components/ui/quantity-control";
@@ -15,7 +15,7 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
-import { useRemoveItem, useUpdateComanda, useAddItem } from "@/hooks/use-comandas";
+import { useRemoveItem, useUpdateComanda, useAddItem, useReceberComanda, useEstornarRecebimento } from "@/hooks/use-comandas";
 import { toast } from "sonner";
 import { X, CheckCircle, Clock, XCircle, ShoppingCart, Trash2 } from "lucide-react";
 import {
@@ -25,17 +25,31 @@ import {
   cn,
 } from "@/lib/utils";
 import type { ComandaAPI, ComandaItemAPI } from "@/types";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { PaymentParts } from "./payment-parts";
+import { formatarCentavos, lerCentavos } from "@/hooks/use-caixa";
+import { validarParcelas, type ParcelaCheckout } from "@/lib/pdv-checkout";
+import { prepararTentativaVenda, type TentativaVenda } from "@/lib/sales-request";
 
 interface ComandaDetailProps {
   comanda: ComandaAPI;
   onClose?: () => void;
   onFechada?: () => void;
+  mutationsEnabled?: boolean;
 }
 
-export function ComandaDetail({ comanda, onClose, onFechada }: ComandaDetailProps) {
+export function ComandaDetail({ comanda, onClose, onFechada, mutationsEnabled = true }: ComandaDetailProps) {
   const removeItemMutation = useRemoveItem();
   const addItemMutation    = useAddItem();
   const updateComanda      = useUpdateComanda();
+  const receberMutation = useReceberComanda();
+  const estornarMutation = useEstornarRecebimento();
+  const [showReceber, setShowReceber] = useState(false);
+  const [valorReceber, setValorReceber] = useState("");
+  const [parcelas, setParcelas] = useState<ParcelaCheckout[]>([]);
+  const [entregue, setEntregue] = useState("");
+  const tentativaReceber = useRef<TentativaVenda<{ valorCentavos: number; parcelas: ParcelaCheckout[]; valorRecebidoDinheiroCentavos?: number }> | null>(null);
 
   // Rastrear qual item está em loading para feedback visual por item
   const [loadingItems, setLoadingItems] = useState<Record<number, boolean>>({});
@@ -44,11 +58,13 @@ export function ComandaDetail({ comanda, onClose, onFechada }: ComandaDetailProp
     setLoadingItems((p) => ({ ...p, [itemId]: v }));
 
   const isAberta   = comanda.status === "aberta";
+  const saldoCentavos = comanda.saldoCentavos ?? Math.round(comanda.total * 100);
   const totalQtd   = comanda.itens.reduce((a, i) => a + i.quantidade, 0);
 
   // ── Handlers ──────────────────────────────────────────────────────────────
 
   const handleIncrease = async (item: ComandaItemAPI) => {
+    if (!mutationsEnabled) return;
     if (item.acao?.tipo !== "item_legado") return;
     setItemLoading(item.id, true);
     try {
@@ -66,6 +82,7 @@ export function ComandaDetail({ comanda, onClose, onFechada }: ComandaDetailProp
   };
 
   const handleDecrease = async (item: ComandaItemAPI) => {
+    if (!mutationsEnabled) return;
     if (item.acao?.tipo !== "item_legado") return;
     setItemLoading(item.id, true);
     try {
@@ -82,6 +99,7 @@ export function ComandaDetail({ comanda, onClose, onFechada }: ComandaDetailProp
   };
 
   const handleRemoveAll = async (item: ComandaItemAPI, nome: string) => {
+    if (!mutationsEnabled) return;
     if (!item.acao) return;
     setItemLoading(item.id, true);
     try {
@@ -118,6 +136,24 @@ export function ComandaDetail({ comanda, onClose, onFechada }: ComandaDetailProp
     } catch {
       toast.error("Erro ao cancelar");
     }
+  };
+
+  const abrirRecebimento = () => {
+    const texto = (saldoCentavos / 100).toFixed(2).replace(".", ",");
+    setValorReceber(texto); setParcelas([{ formaPagamento: "dinheiro", valorCentavos: saldoCentavos }]); setEntregue(texto); setShowReceber(true);
+  };
+  const handleReceber = async () => {
+    try {
+      const valorCentavos = lerCentavos(valorReceber);
+      if (valorCentavos > saldoCentavos) throw new Error("O recebimento não pode superar o saldo.");
+      const dinheiro = parcelas.some((p) => p.formaPagamento === "dinheiro") ? lerCentavos(entregue) : undefined;
+      validarParcelas(valorCentavos, parcelas, dinheiro);
+      const tentativa = prepararTentativaVenda({ valorCentavos, parcelas, ...(dinheiro !== undefined ? { valorRecebidoDinheiroCentavos: dinheiro } : {}) }, tentativaReceber.current);
+      tentativaReceber.current = tentativa;
+      const resultado = await receberMutation.mutateAsync({ comandaId: comanda.id, ...tentativa.variaveis });
+      tentativaReceber.current = null; setShowReceber(false); toast.success(resultado.saldoCentavos === 0 ? "Comanda quitada" : "Recebimento parcial registrado");
+      if (resultado.saldoCentavos === 0) onFechada?.();
+    } catch (err) { toast.error(err instanceof Error ? err.message : "Erro ao receber"); }
   };
 
   // ── Render ─────────────────────────────────────────────────────────────────
@@ -163,6 +199,7 @@ export function ComandaDetail({ comanda, onClose, onFechada }: ComandaDetailProp
               💬 {comanda.observacao}
             </p>
           )}
+          {comanda.cliente && <p className="text-text-secondary text-xs mt-1.5">Cliente: <strong>{comanda.cliente.nome}</strong>{comanda.cliente.telefone ? ` · ${comanda.cliente.telefone}` : ""}</p>}
         </div>
 
         {onClose && (
@@ -251,6 +288,14 @@ export function ComandaDetail({ comanda, onClose, onFechada }: ComandaDetailProp
         </div>
       </ScrollArea>
 
+      {comanda.lancamentos && comanda.lancamentos.length > 0 && <div className="border-t border-border px-3 py-2 max-h-36 overflow-y-auto">
+        <p className="text-[11px] uppercase tracking-wide text-text-muted mb-1">Extrato</p>
+        {comanda.lancamentos.map((l) => <div key={l.id} className="flex items-center justify-between gap-2 py-1 text-xs">
+          <span className="text-text-secondary truncate">{l.descricao}</span><span className={l.tipo === "debito" ? "text-danger font-mono" : "text-success font-mono"}>{l.tipo === "debito" ? "+" : "-"}{formatarCentavos(l.valorCentavos)}</span>
+          {l.tipo === "credito" && l.origemTipo === "recebimento" && l.origemId && <button disabled={!mutationsEnabled || estornarMutation.isPending} className="text-danger underline" onClick={async () => { try { await estornarMutation.mutateAsync({ comandaId: comanda.id, recebimentoId: l.origemId! }); toast.success("Recebimento estornado"); } catch (e) { toast.error(e instanceof Error ? e.message : "Erro ao estornar"); } }}>Estornar</button>}
+        </div>)}
+      </div>}
+
       {/* Footer */}
       <div className="border-t border-border shrink-0">
         {/* Total */}
@@ -271,14 +316,14 @@ export function ComandaDetail({ comanda, onClose, onFechada }: ComandaDetailProp
           <div className="p-3 space-y-2">
             <Button
               className="w-full h-12 text-base font-bold gap-2"
-              onClick={handleFechar}
-              disabled={updateComanda.isPending || comanda.itens.length === 0}
+              onClick={abrirRecebimento}
+              disabled={!mutationsEnabled || receberMutation.isPending || saldoCentavos <= 0}
             >
-              {updateComanda.isPending
+              {receberMutation.isPending
                 ? <span className="w-4 h-4 border-2 border-background/30 border-t-background rounded-full animate-spin" />
                 : <CheckCircle className="w-5 h-5" />
               }
-              Finalizar Venda
+              Receber
             </Button>
 
             <AlertDialog>
@@ -325,6 +370,12 @@ export function ComandaDetail({ comanda, onClose, onFechada }: ComandaDetailProp
           </div>
         )}
       </div>
+      <Dialog open={showReceber} onOpenChange={setShowReceber}><DialogContent>
+        <DialogHeader><DialogTitle>Receber comanda</DialogTitle><DialogDescription>Saldo atual: {formatarCentavos(saldoCentavos)}. Um recebimento parcial mantém a comanda aberta; saldo zero fecha automaticamente.</DialogDescription></DialogHeader>
+        <div className="space-y-3"><div><label className="text-xs text-text-muted">Valor a receber</label><Input value={valorReceber} onChange={(e) => { setValorReceber(e.target.value); try { const v = lerCentavos(e.target.value); setParcelas([{ formaPagamento: "dinheiro", valorCentavos: v }]); setEntregue(e.target.value); } catch {} }} /></div>
+        <PaymentParts totalCentavos={(() => { try { return lerCentavos(valorReceber); } catch { return 0; } })()} parcelas={parcelas} onChange={setParcelas} entregue={entregue} onEntregueChange={setEntregue} /></div>
+        <DialogFooter><Button variant="outline" onClick={() => setShowReceber(false)}>Cancelar</Button><Button onClick={handleReceber} disabled={receberMutation.isPending}>Confirmar recebimento</Button></DialogFooter>
+      </DialogContent></Dialog>
     </div>
   );
 }
