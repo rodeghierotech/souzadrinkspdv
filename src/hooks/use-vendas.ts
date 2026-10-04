@@ -75,6 +75,15 @@ export interface VendaAPI {
   parcelas?: { formaPagamento: FormaPagamento; valorCentavos: number }[];
   recebimento?: { totalCentavos: number; valorRecebidoDinheiroCentavos: number | null; trocoCentavos: number | null } | null;
   destinos?: { label: string; tipo: "imediato" | "comanda"; valorCentavos: number; saldoRestanteCentavos: number | null }[];
+  historicoId?: string;
+  origem?: "legado" | "novo";
+  tipo?: "venda" | "recebimento_comanda" | "debito_comanda";
+  statusHistorico?: "confirmado" | "pendente" | "estornado";
+  formaPagamentoLabel?: string;
+  totalCentavos?: number;
+  comandaLabel?: string | null;
+  clienteLabel?: string | null;
+  saldoRestanteCentavos?: number | null;
 }
 
 export interface CartItem {
@@ -136,11 +145,17 @@ export const vendaKeys = {
   list: () => [...vendaKeys.all, "list"] as const,
 };
 
-export function useVendas() {
+export function useVendas(filtros?: { limit?: number; dataInicio?: string; dataFim?: string; busca?: string; status?: string; formaPagamento?: string }) {
   return useQuery({
-    queryKey: vendaKeys.list(),
+    queryKey: [...vendaKeys.list(), filtros ?? {}],
     queryFn: async (): Promise<VendaAPI[]> => {
-      const res = await fetch(`${API}?limit=50`);
+      const params = new URLSearchParams({ limit: String(filtros?.limit ?? 100) });
+      if (filtros?.dataInicio) params.set("dataInicio", filtros.dataInicio);
+      if (filtros?.dataFim) params.set("dataFim", filtros.dataFim);
+      if (filtros?.busca) params.set("busca", filtros.busca);
+      if (filtros?.status) params.set("status", filtros.status);
+      if (filtros?.formaPagamento) params.set("formaPagamento", filtros.formaPagamento);
+      const res = await fetch(`${API}?${params}`);
       const json = await res.json();
       if (!res.ok) throw new Error(json.error);
       return json.data;

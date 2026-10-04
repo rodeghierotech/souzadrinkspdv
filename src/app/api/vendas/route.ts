@@ -1,13 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
-import { db } from "@/db";
-import { venda, vendaItem } from "@/db/schema";
-import { eq, desc } from "drizzle-orm";
 import { ZodError } from "zod";
 import { auth } from "@/lib/auth";
 import { headers } from "next/headers";
 import { adaptarVendaLegada, ErroVenda, finalizarConsumo, type FinalizarConsumoInput } from "@/lib/services/sales-service";
 import { ErroCaixaFechado } from "@/lib/services/cash-register-service";
+import { listarHistorico } from "@/lib/services/history-service";
 
 async function checkAuth() {
   const session = await auth.api.getSession({ headers: await headers() });
@@ -19,33 +17,16 @@ export async function GET(request: NextRequest) {
   try {
     await checkAuth();
     const { searchParams } = new URL(request.url);
-    const limit = Math.min(Number(searchParams.get("limit") || "50"), 100);
-
-    // ✅ Otimizado: 1 query com JOINs em vez de N+1
-    const rows = await db
-      .select({
-        venda: venda,
-        item: vendaItem,
-      })
-      .from(venda)
-      .leftJoin(vendaItem, eq(vendaItem.vendaId, venda.id))
-      .orderBy(desc(venda.createdAt))
-      .limit(limit * 10); // fetch mais pra agrupar
-
-    // Reagrupar resultado no servidor
-    const vendasMap = new Map<number, any>();
-    rows.forEach((row) => {
-      if (!vendasMap.has(row.venda.id)) {
-        vendasMap.set(row.venda.id, { ...row.venda, itens: [] });
-      }
-      if (row.item) {
-        vendasMap.get(row.venda.id)!.itens.push(row.item);
-      }
+    const limit = Number(searchParams.get("limit") || "50");
+    const data = listarHistorico({
+      limit: Number.isSafeInteger(limit) ? limit : 50,
+      dataInicio: searchParams.get("dataInicio") || undefined,
+      dataFim: searchParams.get("dataFim") || undefined,
+      busca: searchParams.get("busca") || undefined,
+      status: (searchParams.get("status") || "todos") as "todos" | "confirmado" | "pendente" | "estornado",
+      formaPagamento: (searchParams.get("formaPagamento") || "todos") as "todos" | "dinheiro" | "cartao" | "pix" | "misto" | "nao_informado",
     });
-
-    const vendasComItens = Array.from(vendasMap.values()).slice(0, limit);
-
-    return NextResponse.json({ data: vendasComItens });
+    return NextResponse.json({ data });
   } catch (error) {
     if (error instanceof ZodError) {
       return NextResponse.json(

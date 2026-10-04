@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { eq } from "drizzle-orm";
 import { createTestDb } from "../../test/create-test-db";
-import { cliente, comanda, comandaLancamento, consumo, consumoItem, consumoItemIngrediente, fichaTecnicaItem, movimentoEstoque, produto, produtoApresentacao, promocao, promocaoProduto, rateio, recebimento, recebimentoParcela } from "../../db/schema";
+import { cliente, comanda, comandaLancamento, consumo, consumoItem, consumoItemIngrediente, fichaTecnicaItem, movimentoEstoque, produto, produtoApresentacao, promocao, promocaoProduto, rateio, recebimento, recebimentoParcela, venda, vendaItem } from "../../db/schema";
 import { abrirCaixa, fecharCaixa, obterTotaisCaixa } from "./cash-register-service";
 import { obterSaldos } from "./inventory-service";
 import { receberComanda } from "./command-service";
@@ -36,6 +36,8 @@ test("um consumo físico pode ser metade recebido e metade debitado em nova coma
     assert.equal(f.db.select().from(cliente).get()?.nome, "Ana");
     assert.equal(r.recebimento?.totalCentavos, 500);
     assert.equal(r.recebimento?.trocoCentavos, 700);
+    assert.equal(f.db.select().from(venda).all().length, 0);
+    assert.equal(f.db.select().from(vendaItem).all().length, 0);
     assert.equal(obterTotaisCaixa(f.caixa, f.db).totalDinheiroCentavos, 300);
     assert.equal(obterSaldos([f.p.id], f.db)[f.p.id].unidadesFechadas, 9);
   } finally { f.close(); }

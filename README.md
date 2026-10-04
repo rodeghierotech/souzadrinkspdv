@@ -39,6 +39,8 @@ DATABASE_URL=./santa-adega.db
 
 ### 3. Rodar as migrations do banco de dados
 
+Antes de atualizar um banco existente, feche o PDV e faça uma cópia dos arquivos do SQLite (`.db`, `-wal` e `-shm`, quando existirem). As migrations preservam produtos, vendas e comandas legadas, mas não importam o estoque antigo para o novo livro de movimentos.
+
 ```bash
 npm run db:push
 ```
@@ -50,6 +52,8 @@ Isso cria o arquivo `santa-adega.db` com todas as tabelas necessárias.
 ```bash
 npm run db:migrate
 ```
+
+Após migrar, faça a contagem física inicial no módulo **Estoque** e registre entradas/ajustes. Não use o saldo antigo como ponto de partida: o estoque novo é calculado somente pelos movimentos registrados.
 
 ### 4. Popular o banco com produtos de exemplo (opcional)
 
@@ -113,7 +117,10 @@ O sistema redireciona automaticamente para o PDV.
 - Se não encontrado: abre modal de cadastro rápido com o código preenchido
 
 ### Produtos
-- Cadastro com nome, preço, categoria e código de barras
+- Cadastro com nome, marca, preço, categoria e código de barras
+- Unidade física configurável: unidade, líquido em ml, preparado ou sem controle
+- Apresentações em ml, litro, unidade, caixa e dose, cada uma com conversão e preço opcional
+- Ficha técnica de copões preparados e dose configurável por garrafa
 - Edição e remoção (soft delete)
 - Filtro por categoria e busca por nome/código
 - Tabela com ações contextuais (hover)
@@ -122,6 +129,26 @@ O sistema redireciona automaticamente para o PDV.
 - Filtro por status: Abertas, Fechadas, Canceladas, Todas
 - Resumo de faturamento
 - Detalhe da comanda ao clicar
+
+### Operação integrada
+
+- Abra o **Caixa** antes de vender, lançar consumo, receber ou estornar comandas.
+- Uma venda pode ser dividida entre clientes: parte paga na hora e parte enviada para uma comanda existente ou criada durante o rateio.
+- Pagamentos aceitam parcelas em dinheiro, PIX e cartão. O troco usa o valor entregue, mas somente o valor devido entra no caixa.
+- Recebimentos de comanda podem ser parciais; a comanda fecha automaticamente apenas quando o saldo chega a zero.
+- Ao vender dose/ml sem volume aberto, o sistema solicita confirmação para abrir uma embalagem. Estoque negativo também exige confirmação explícita.
+- Compras e despesas entram no resultado mensal. O resultado considera recebimentos confirmados no período, menos compras e despesas; comandas pendentes não contam como receita até o pagamento.
+- O histórico unificado preserva vendas antigas e mostra vendas, débitos e recebimentos novos sem criar movimentos retroativos de estoque.
+
+### Primeiro estoque após a migração
+
+1. Cadastre marca, tipo de estoque e conteúdo da embalagem de cada produto.
+2. Cadastre apresentações (por exemplo, garrafa e caixa com 12) e seus preços.
+3. Para líquidos, informe ml por embalagem e volume padrão da dose.
+4. Para copões, cadastre a ficha técnica com os ingredientes em ml.
+5. Conte o estoque físico e registre o saldo inicial no módulo Estoque.
+
+> Não rode seed em um banco real já em uso. `npm run db:seed` é aditivo e não altera saldos, mas serve apenas para completar um catálogo de exemplo.
 
 ---
 
@@ -190,6 +217,7 @@ src/
 BETTER_AUTH_SECRET=chave-producao-ultra-segura-32-chars
 BETTER_AUTH_URL=https://seu-dominio.com
 NEXT_PUBLIC_BETTER_AUTH_URL=https://seu-dominio.com
+DATABASE_URL=/caminho/persistente/santa-adega.db
 ```
 
 ### Build:
@@ -199,7 +227,11 @@ npm run build
 npm run start
 ```
 
-> Para deploy com SQLite em produção, certifique-se de usar um volume persistente para o arquivo `santa-adega.db`.
+> Para deploy com SQLite em produção, use uma máquina/volume persistente e mantenha backup do arquivo. Ambientes serverless efêmeros não oferecem persistência compartilhada adequada para este banco.
+
+## Estado de verificação desta implementação
+
+As migrations, seeds, testes e build descritos acima **não foram executados** durante esta implementação. Execute-os primeiro em uma cópia do banco e valide os fluxos de abertura/fechamento, venda dividida, confirmação de estoque e recebimento parcial antes de usar dados reais.
 
 ---
 
