@@ -4,10 +4,21 @@ import type { FormaPagamento } from "@/db/schema";
 export type DestinoCheckout =
   | { tipo: "imediato"; label: string }
   | { tipo: "comanda"; label: string; comandaId: number }
-  | { tipo: "novo_cliente"; label: string; nome: string; telefone?: string };
+  | { tipo: "novo_cliente"; label: string; nome: string; telefone?: string; referencia: string };
 
 export type ParteCheckout = { id: string; valorCentavos: number; destino: DestinoCheckout };
 export type ParcelaCheckout = { formaPagamento: FormaPagamento; valorCentavos: number };
+
+export function rotuloPrecoApresentacao(nome: string, precoCentavos: number | null, precoProdutoReais: number) {
+  const efetivo = precoCentavos ?? Math.round(precoProdutoReais * 100);
+  if (!Number.isSafeInteger(efetivo) || efetivo <= 0) throw new RangeError("Preço efetivo da apresentação inválido.");
+  return `${nome} · ${new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(efetivo / 100)}${precoCentavos == null ? " (padrão)" : ""}`;
+}
+
+export function rotuloPublicoComprovante(createdAt?: string | null) {
+  const data = createdAt ? new Date(createdAt) : new Date();
+  return `Venda realizada em ${data.toLocaleString("pt-BR")}`;
+}
 
 export function criarDivisaoIgual(totalCentavos: number, quantidade: number): number[] {
   return dividirIgualmente(totalCentavos, quantidade);

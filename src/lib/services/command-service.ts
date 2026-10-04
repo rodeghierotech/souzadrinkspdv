@@ -97,9 +97,10 @@ export function obterItensComanda(comandaId: number, conexao: Conexao = db) {
   return [...legados, ...novos].sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
 }
 
-export function removerItemLegado(comandaId: number, itemId: number, removeAll: boolean, conexao: DB = db) {
+export function removerItemLegado(comandaId: number, itemId: number, removeAll: boolean, conexao: DB = db, agora = new Date()) {
   idSeguro(comandaId, "Comanda"); idSeguro(itemId, "Item");
   return conexao.transaction((tx) => {
+    exigirCaixaAberto(tx, agora);
     const item = tx.select().from(comandaItem).where(and(eq(comandaItem.id, itemId), eq(comandaItem.comandaId, comandaId))).get();
     if (!item) throw new ErroComanda("ITEM_NAO_ENCONTRADO", "Item legado não encontrado nesta comanda.", 404);
     if (!Number.isSafeInteger(item.quantidade) || item.quantidade <= 0) throw new ErroComanda("VALOR_INVALIDO", "Quantidade legada inválida.", 409);
@@ -171,6 +172,9 @@ export function receberComanda(input: ReceberComandaInput, conexao: DB = db, ago
 export function estornarRecebimento(comandaId: number, recebimentoId: number, conexao: DB = db, agora = new Date()) {
   idSeguro(comandaId, "Comanda"); idSeguro(recebimentoId, "Recebimento");
   return conexao.transaction((tx) => {
+    // O gate atual impede qualquer mutação financeira sem caixa aberto. A
+    // validação da sessão original abaixo continua sendo a regra do estorno.
+    exigirCaixaAberto(tx, agora);
     const recibo = tx.select().from(recebimento).where(and(eq(recebimento.id, recebimentoId), eq(recebimento.comandaId, comandaId))).get();
     if (!recibo) throw new ErroComanda("RECEBIMENTO_NAO_ENCONTRADO", "Recebimento não encontrado.", 404);
     if (recibo.status === "estornado") return { ...obterExtratoComanda(comandaId, tx), recebimento: recibo };
@@ -190,6 +194,7 @@ export function estornarRecebimento(comandaId: number, recebimentoId: number, co
 export function removerCobranca(comandaId: number, lancamentoId: number, conexao: DB = db, agora = new Date()) {
   idSeguro(comandaId, "Comanda"); idSeguro(lancamentoId, "Lançamento");
   return conexao.transaction((tx) => {
+    exigirCaixaAberto(tx, agora);
     const debito = tx.select().from(comandaLancamento).where(and(eq(comandaLancamento.id, lancamentoId), eq(comandaLancamento.comandaId, comandaId))).get();
     if (!debito || debito.tipo !== "debito" || debito.origemTipo !== "consumo" || !debito.origemId) throw new ErroComanda("COBRANCA_INVALIDA", "Cobrança de consumo não encontrada.", 404);
     const reversao = tx.select().from(comandaLancamento).where(eq(comandaLancamento.estornaLancamentoId, debito.id)).get();
@@ -241,6 +246,7 @@ export function removerCobranca(comandaId: number, lancamentoId: number, conexao
 export function cancelarComanda(comandaId: number, conexao: DB = db, agora = new Date()) {
   idSeguro(comandaId, "Comanda");
   return conexao.transaction((tx) => {
+    exigirCaixaAberto(tx, agora);
     const extrato = obterExtratoComanda(comandaId, tx);
     if (extrato.saldoCentavos !== 0) throw new ErroComanda("SALDO_PENDENTE", "A comanda só pode ser cancelada com saldo zero.", 409);
     const ativas = extrato.lancamentos.filter((item) => !item.estornaLancamentoId && !extrato.lancamentos.some((outro) => outro.estornaLancamentoId === item.id));

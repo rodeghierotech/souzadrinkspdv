@@ -11,6 +11,8 @@ import {
   type VendaPayload,
   type VendaIntegradaPayload,
   ErroVendaApi,
+  cotarVenda,
+  type CotacaoVendaAPI,
 } from "@/hooks/use-vendas";
 import {
   usePromocoesAtivas,
@@ -41,7 +43,7 @@ import type { ProdutoAPI } from "@/types";
 import { prepararTentativaVenda, type TentativaVenda } from "@/lib/sales-request";
 import { useCaixaAtual } from "@/hooks/use-caixa";
 import { useComandasAbertas } from "@/hooks/use-comandas";
-import { alocarPartesNosItens } from "@/lib/pdv-checkout";
+import { alocarPartesNosItens, rotuloPrecoApresentacao } from "@/lib/pdv-checkout";
 import { SplitSaleModal, type SplitCheckoutDraft } from "./split-sale-modal";
 import { StockConfirmationModal } from "./stock-confirmation-modal";
 import type { ConfirmacaoEstoque } from "@/lib/domain/inventory";
@@ -87,7 +89,9 @@ export function QuickSale() {
   const [showSplit, setShowSplit] = useState(false);
   const [confirmacoes, setConfirmacoes] = useState<ConfirmacaoEstoque[]>([]);
   const [pedidoPendente, setPedidoPendente] = useState<VendaPayload | VendaIntegradaPayload | null>(null);
-  const detalhesPendentesRef = useRef<VendaAPI["detalhesRateio"]>(undefined);
+  const [cotacao, setCotacao] = useState<CotacaoVendaAPI | null>(null);
+  const cotacaoRef = useRef<CotacaoVendaAPI | null>(null);
+  const [cotando, setCotando] = useState(false);
 
   // ── Mobile: tab ativo ──
   // "produtos" = grid de produtos, "carrinho" = sacola + pagamento
@@ -98,7 +102,7 @@ export function QuickSale() {
   const [categoria, setCategoria] = useState("todos");
   const searchRef = useRef<HTMLInputElement>(null);
 
-  const { data: produtos = [], isLoading } = useProdutos({
+  const { data: produtos = [], isLoading, isError: produtosErro, refetch: refetchProdutos } = useProdutos({
     search: search || undefined,
     categoria: categoria !== "todos" ? categoria : undefined,
   });
@@ -198,6 +202,8 @@ export function QuickSale() {
   const clearCart = useCallback(() => {
     tentativaRef.current = null;
     tentativaIntegradaRef.current = null;
+    setCotacao(null);
+    cotacaoRef.current = null;
     setCart([]);
     setDesconto(null);
     setValorRecebidoRaw("");
@@ -226,7 +232,9 @@ export function QuickSale() {
   const handleFinalizar = async () => {
     if (!podeFinalizar) return;
     if (cart.some((item) => item.apresentacaoId)) {
-      const totalCentavos = Math.round(totalFinal * 100);
+      const atual = await obterCotacao();
+      if (!atual) return;
+      const totalCentavos = atual.totalFinalCentavos;
       await handleSplit({
         partes: [{ id: "imediato", valorCentavos: totalCentavos, destino: { tipo: "imediato", label: "Pagamento imediato" } }],
         parcelas: totalCentavos ? [{ formaPagamento, valorCentavos: totalCentavos }] : [],
@@ -261,55 +269,64 @@ export function QuickSale() {
     }
   };
 
-  const finaisEmCentavos = () => {
-    const subtotais = cart.map((item) => Math.round(item.precoComPromocao * 100) * item.quantidade);
-    const descontoTotal = Math.round(valorDesconto * 100);
-    if (!descontoTotal) return subtotais;
-    const total = subtotais.reduce((s, v) => s + v, 0);
-    const descontos = subtotais.map((v) => Math.floor(v * descontoTotal / total));
-    let resto = descontoTotal - descontos.reduce((s, v) => s + v, 0);
-    for (let i = descontos.length - 1; i >= 0 && resto > 0; i--) { const adicional = Math.min(resto, subtotais[i] - descontos[i]); descontos[i] += adicional; resto -= adicional; }
-    return subtotais.map((v, i) => v - descontos[i]);
+  const obterCotacao = async () => {
+    try {
+      setCotando(true);
+      const atual = await cotarVenda({ itens: cart.map((item) => ({ produtoId: item.produtoId, apresentacaoId: item.apresentacaoId, quantidade: item.quantidade })), ...(desconto?.tipo === "valor" ? { descontoCentavos: Math.round(parseFloat(desconto.valor.replace(",", ".")) * 100) } : {}), ...(desconto?.tipo === "percentual" ? { descontoPercentual: parseFloat(desconto.valor.replace(",", ".")) } : {}) });
+      setCotacao(atual); cotacaoRef.current = atual; return atual;
+    } catch (err) { toast.error(err instanceof Error ? err.message : "Erro ao calcular cotação"); return null; }
+    finally { setCotando(false); }
+  };
+
+  const abrirSplit = async () => {
+    const atual = await obterCotacao();
+    if (atual) setShowSplit(true);
   };
 
   const handleSplit = async (draft: SplitCheckoutDraft) => {
     if (!caixaAberto) return;
-    const finais = finaisEmCentavos();
+    const atual = cotacaoRef.current ?? await obterCotacao();
+    if (!atual) return;
+    const finais = atual.itens.map((item) => item.subtotalCentavos);
     const rateios = alocarPartesNosItens(finais, draft.partes);
     const rascunho: Omit<VendaIntegradaPayload, "idempotencyKey"> = {
       itens: cart.map((item, indice) => ({ produtoId: item.produtoId, apresentacaoId: item.apresentacaoId, quantidade: item.quantidade, rateios: rateios[indice].map((parte) => {
         const destino = draft.partes.find((p) => p.id === parte.parteId)!.destino;
         if (destino.tipo === "imediato") return { destino: "pagamento_imediato" as const, valorCentavos: parte.valorCentavos };
         if (destino.tipo === "comanda") return { destino: "comanda" as const, valorCentavos: parte.valorCentavos, comandaId: destino.comandaId };
-        return { destino: "comanda" as const, valorCentavos: parte.valorCentavos, novoCliente: { nome: destino.nome.trim(), telefone: destino.telefone?.trim() || null } };
+        return { destino: "comanda" as const, valorCentavos: parte.valorCentavos, novoCliente: { nome: destino.nome.trim(), telefone: destino.telefone?.trim() || null }, referenciaNovoCliente: destino.referencia };
       }) })),
       ...(desconto?.tipo === "valor" ? { descontoCentavos: Math.round(parseFloat(desconto.valor.replace(",", ".")) * 100) } : {}),
       ...(desconto?.tipo === "percentual" ? { descontoPercentual: parseFloat(desconto.valor.replace(",", ".")) } : {}),
       parcelas: draft.parcelas,
       ...(draft.valorRecebidoDinheiroCentavos !== undefined ? { valorRecebidoDinheiroCentavos: draft.valorRecebidoDinheiroCentavos } : {}),
+      versaoRateio: 2,
+      cotacaoFingerprint: atual.fingerprint,
     };
     const tentativa = prepararTentativaVenda(rascunho, tentativaIntegradaRef.current);
     tentativaIntegradaRef.current = tentativa;
-    detalhesPendentesRef.current = draft.partes.map((p) => ({ label: p.destino.label, tipo: p.destino.tipo === "imediato" ? "imediato" as const : "comanda" as const, valorCentavos: p.valorCentavos }));
     try {
       const venda = await finalizarMutation.mutateAsync(tentativa.variaveis);
       tentativaIntegradaRef.current = null;
-      venda.detalhesRateio = detalhesPendentesRef.current;
       setReceiptVenda(venda); setShowReceipt(true); setShowSplit(false); clearCart(); setMobileTab("produtos"); toast.success("Venda dividida registrada!");
     } catch (err) {
+      if (err instanceof ErroVendaApi && err.code === "COTACAO_ALTERADA" && err.cotacao) { setCotacao(err.cotacao); cotacaoRef.current = err.cotacao; toast.warning("A cotação mudou. Revise os valores antes de reenviar."); return; }
       if (err instanceof ErroVendaApi && err.status === 409 && err.confirmacoes?.length) { setPedidoPendente(tentativa.variaveis); setConfirmacoes(err.confirmacoes); return; }
       toast.error(err instanceof Error ? err.message : "Erro ao finalizar divisão");
     }
   };
 
   const confirmarEstoque = async (aceitas: ConfirmacaoEstoque[]) => {
-    if (!pedidoPendente) return;
+    if (!pedidoPendente || !caixaAberto) return;
     try {
       const venda = await finalizarMutation.mutateAsync({ ...pedidoPendente, confirmacoes: aceitas });
-      venda.detalhesRateio = detalhesPendentesRef.current;
       setConfirmacoes([]); setPedidoPendente(null); tentativaRef.current = null; tentativaIntegradaRef.current = null;
       setReceiptVenda(venda); setShowReceipt(true); setShowSplit(false); clearCart(); setMobileTab("produtos"); toast.success("Venda registrada!");
     } catch (err) {
+      if (err instanceof ErroVendaApi && err.code === "COTACAO_ALTERADA" && err.cotacao) {
+        setCotacao(err.cotacao); cotacaoRef.current = err.cotacao; setConfirmacoes([]); setPedidoPendente(null);
+        toast.warning("A cotação mudou. Revise os valores antes de reenviar."); return;
+      }
       if (err instanceof ErroVendaApi && err.status === 409 && err.confirmacoes?.length) { setConfirmacoes(err.confirmacoes); return; }
       toast.error(err instanceof Error ? err.message : "Erro ao confirmar estoque");
     }
@@ -362,6 +379,8 @@ export function QuickSale() {
               <div key={i} className="h-[90px] rounded-xl bg-surface-elevated border border-border shimmer-bg" />
             ))}
           </div>
+        ) : produtosErro ? (
+          <div className="flex flex-col items-center justify-center h-40 text-center gap-3"><AlertCircle className="w-8 h-8 text-danger/40" /><p className="text-text-muted text-sm">Erro ao carregar produtos</p><Button variant="outline" size="sm" onClick={() => refetchProdutos()}>Tentar novamente</Button></div>
         ) : produtos.length === 0 ? (
           <div className="flex flex-col items-center justify-center h-40 text-center">
             <p className="text-text-muted text-sm">
@@ -429,7 +448,7 @@ export function QuickSale() {
                         {formatCurrency(produto.preco)}
                       </p>
                     )}</button>
-                    {(produto.apresentacoes ?? []).filter((a) => a.ativo).length > 0 && <div className="flex flex-wrap gap-1 mt-2">{produto.apresentacoes!.filter((a) => a.ativo).map((a) => <button key={a.id} onClick={() => addToCart(produto, a.id)} className="text-[10px] px-1.5 py-1 rounded border border-gold/20 text-gold hover:bg-gold/10">{a.nome}</button>)}</div>}
+                    {(produto.apresentacoes ?? []).filter((a) => a.ativo).length > 0 && <div className="flex flex-wrap gap-1 mt-2">{produto.apresentacoes!.filter((a) => a.ativo).map((a) => <button key={a.id} onClick={() => addToCart(produto, a.id)} className="text-[10px] px-1.5 py-1 rounded border border-gold/20 text-gold hover:bg-gold/10">{rotuloPrecoApresentacao(a.nome, a.precoCentavos, produto.preco)}</button>)}</div>}
                   </div>
                 </div>
               );
@@ -660,8 +679,8 @@ export function QuickSale() {
         <Button
           variant="outline"
           className="w-full h-10 font-semibold"
-          onClick={() => setShowSplit(true)}
-          disabled={!caixaAberto || cart.length === 0 || totalFinal <= 0 || finalizarMutation.isPending}
+          onClick={abrirSplit}
+          disabled={!caixaAberto || cart.length === 0 || totalFinal <= 0 || finalizarMutation.isPending || cotando}
         >
           Dividir por clientes
         </Button>
@@ -797,7 +816,7 @@ export function QuickSale() {
         venda={receiptVenda}
         onClose={() => { setShowReceipt(false); setReceiptVenda(null); }}
       />
-      <SplitSaleModal open={showSplit} totalCentavos={Math.round(totalFinal * 100)} comandas={comandas} onClose={() => setShowSplit(false)} onSubmit={handleSplit} pending={finalizarMutation.isPending} />
+      <SplitSaleModal open={showSplit} totalCentavos={cotacao?.totalFinalCentavos ?? Math.round(totalFinal * 100)} comandas={comandas} onClose={() => setShowSplit(false)} onSubmit={handleSplit} pending={finalizarMutation.isPending || cotando || !caixaAberto} />
       <StockConfirmationModal
         open={confirmacoes.length > 0}
         confirmacoes={confirmacoes}
@@ -805,6 +824,7 @@ export function QuickSale() {
         onDismiss={() => { setConfirmacoes([]); setPedidoPendente(null); }}
         onConfirm={confirmarEstoque}
         pending={finalizarMutation.isPending}
+        disabled={!caixaAberto}
       />
     </div>
   );

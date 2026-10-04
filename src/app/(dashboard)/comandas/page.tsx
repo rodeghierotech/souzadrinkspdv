@@ -391,6 +391,7 @@ export default function HistoricoPage() {
         {selected && (
           <div className="hidden lg:flex w-[320px] shrink-0 border-l border-border overflow-hidden flex-col">
             <ComandaDetail
+              mutationsEnabled={false}
               comanda={selected}
               onClose={() => setSelected(null)}
             />
@@ -415,6 +416,7 @@ export default function HistoricoPage() {
           </div>
           <div className="flex-1 overflow-hidden">
             <ComandaDetail
+              mutationsEnabled={false}
               comanda={selected}
               onClose={handleCloseDetail}
             />

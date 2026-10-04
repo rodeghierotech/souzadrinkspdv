@@ -3,7 +3,7 @@ import test from "node:test";
 import { eq } from "drizzle-orm";
 import { createTestDb } from "../../test/create-test-db";
 import { cliente, comanda, comandaItem, comandaLancamento, movimentoEstoque, produto, produtoApresentacao, recebimento, recebimentoParcela } from "../../db/schema";
-import { abrirCaixa } from "./cash-register-service";
+import { abrirCaixa, fecharCaixa } from "./cash-register-service";
 import { buscarClientes, cancelarComanda, criarClienteEComanda, estornarRecebimento, obterExtratoComanda, obterItensComanda, receberComanda, removerCobranca, removerItemLegado } from "./command-service";
 import { finalizarConsumo } from "./sales-service";
 
@@ -24,6 +24,24 @@ test("busca nominal normaliza somente a consulta e não mescla homônimos", () =
     criarClienteEComanda({ nome: "JOAO" }, f.db, agora);
     assert.equal(f.db.select().from(cliente).all().length, 2);
     assert.equal(buscarClientes(" joão ", f.db).length, 2);
+  } finally { f.close(); }
+});
+
+test("caixa fechado bloqueia cancelamento, remoções e estorno dentro da transação", () => {
+  const f = createTestDb();
+  try {
+    const caixa = abrirCaixa(0, f.db, agora);
+    const conta = criarClienteEComanda({ nome: "Gate" }, f.db, agora).comanda;
+    const p = f.db.insert(produto).values({ nome: "Legado", preco: 10 }).returning().get();
+    const item = f.db.insert(comandaItem).values({ comandaId: conta.id, produtoId: p.id, quantidade: 1, precoUnitario: 10, subtotal: 10 }).returning().get();
+    f.db.insert(comandaLancamento).values({ comandaId: conta.id, tipo: "debito", valorCentavos: 1000, descricao: "Consumo", origemTipo: "teste", origemId: 1, createdAt: agora }).run();
+    const pago = receberComanda({ comandaId: conta.id, idempotencyKey: "gate-recebimento", valorCentavos: 500, parcelas: [{ formaPagamento: "pix", valorCentavos: 500 }] }, f.db, agora);
+    fecharCaixa(caixa.id, 0, undefined, f.db, agora);
+    assert.throws(() => cancelarComanda(conta.id, f.db, agora), /caixa/i);
+    assert.throws(() => removerItemLegado(conta.id, item.id, true, f.db, agora), /caixa/i);
+    assert.throws(() => removerCobranca(conta.id, 1, f.db, agora), /caixa/i);
+    assert.throws(() => estornarRecebimento(conta.id, pago.recebimento.id, f.db, agora), /caixa/i);
+    assert.ok(f.db.select().from(comandaItem).where(eq(comandaItem.id, item.id)).get());
   } finally { f.close(); }
 });
 
@@ -154,7 +172,7 @@ test("remoção legada e sincronização do mirror revertem juntas em falha tard
     const p = f.db.insert(produto).values({ nome: "Legado", preco: 10 }).returning().get();
     const item = f.db.insert(comandaItem).values({ comandaId: f.conta.id, produtoId: p.id, quantidade: 2, precoUnitario: 10, subtotal: 20 }).returning().get();
     f.sqlite.exec("CREATE TRIGGER falha_mirror AFTER UPDATE OF total ON comanda BEGIN SELECT RAISE(ABORT, 'falha mirror'); END;");
-    assert.throws(() => removerItemLegado(f.conta.id, item.id, true, f.db));
+    assert.throws(() => removerItemLegado(f.conta.id, item.id, true, f.db, agora));
     assert.equal(f.db.select().from(comandaItem).where(eq(comandaItem.id, item.id)).get()!.quantidade, 2);
     assert.equal(f.db.select().from(comanda).where(eq(comanda.id, f.conta.id)).get()!.total, 10);
   } finally { f.close(); }
@@ -165,7 +183,7 @@ test("decremento legado rejeita subtotal fora de inteiro seguro sem escrita", ()
   try {
     const p = f.db.insert(produto).values({ nome: "Caro", preco: 1 }).returning().get();
     const item = f.db.insert(comandaItem).values({ comandaId: f.conta.id, produtoId: p.id, quantidade: 2, precoUnitario: Number.MAX_SAFE_INTEGER, subtotal: Number.MAX_SAFE_INTEGER }).returning().get();
-    assert.throws(() => removerItemLegado(f.conta.id, item.id, false, f.db), /seguro|Preço/i);
+    assert.throws(() => removerItemLegado(f.conta.id, item.id, false, f.db, agora), /seguro|Preço/i);
     assert.equal(f.db.select().from(comandaItem).where(eq(comandaItem.id, item.id)).get()!.quantidade, 2);
   } finally { f.close(); }
 });

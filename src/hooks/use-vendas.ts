@@ -25,7 +25,7 @@ export interface VendaPayload {
 export type RateioVendaPayload =
   | { destino: "pagamento_imediato"; valorCentavos: number }
   | { destino: "comanda"; valorCentavos: number; comandaId: number }
-  | { destino: "comanda"; valorCentavos: number; novoCliente: { nome: string; telefone?: string | null } };
+  | { destino: "comanda"; valorCentavos: number; novoCliente: { nome: string; telefone?: string | null }; referenciaNovoCliente: string };
 
 export interface VendaIntegradaPayload {
   idempotencyKey: string;
@@ -35,12 +35,16 @@ export interface VendaIntegradaPayload {
   parcelas: { formaPagamento: FormaPagamento; valorCentavos: number }[];
   valorRecebidoDinheiroCentavos?: number;
   confirmacoes?: ConfirmacaoEstoque[];
+  versaoRateio: 2;
+  cotacaoFingerprint: string;
 }
 
+export interface CotacaoVendaAPI { fingerprint: string; totalBrutoCentavos: number; descontoCentavos: number; totalFinalCentavos: number; itens: { produtoId: number; apresentacaoId: number | null; nomeProduto: string; apresentacaoNome: string | null; quantidade: number; precoUnitarioCentavos: number; subtotalCentavos: number }[] }
+
 export class ErroVendaApi extends Error {
-  readonly code?: string; readonly confirmacoes?: ConfirmacaoEstoque[]; readonly idempotencyKey?: string; readonly status: number;
-  constructor(payload: { error?: string; code?: string; confirmacoes?: ConfirmacaoEstoque[]; idempotencyKey?: string }, status: number) {
-    super(payload.error || "Erro ao registrar venda"); this.code = payload.code; this.confirmacoes = payload.confirmacoes; this.idempotencyKey = payload.idempotencyKey; this.status = status;
+  readonly code?: string; readonly confirmacoes?: ConfirmacaoEstoque[]; readonly idempotencyKey?: string; readonly cotacao?: CotacaoVendaAPI; readonly status: number;
+  constructor(payload: { error?: string; code?: string; confirmacoes?: ConfirmacaoEstoque[]; idempotencyKey?: string; cotacao?: CotacaoVendaAPI }, status: number) {
+    super(payload.error || "Erro ao registrar venda"); this.code = payload.code; this.confirmacoes = payload.confirmacoes; this.idempotencyKey = payload.idempotencyKey; this.cotacao = payload.cotacao; this.status = status;
   }
 }
 
@@ -70,7 +74,7 @@ export interface VendaAPI {
   consumoId?: number;
   parcelas?: { formaPagamento: FormaPagamento; valorCentavos: number }[];
   recebimento?: { totalCentavos: number; valorRecebidoDinheiroCentavos: number | null; trocoCentavos: number | null } | null;
-  detalhesRateio?: { label: string; tipo: "imediato" | "comanda"; valorCentavos: number }[];
+  destinos?: { label: string; tipo: "imediato" | "comanda"; valorCentavos: number; saldoRestanteCentavos: number | null }[];
 }
 
 export interface CartItem {
@@ -160,8 +164,24 @@ export function useFinalizarVenda() {
       if (!res.ok) throw new ErroVendaApi(json, res.status);
       return json.data;
     },
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: vendaKeys.all });
+    onSuccess: async () => {
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: vendaKeys.all }),
+        qc.invalidateQueries({ queryKey: ["comandas"] }),
+        qc.invalidateQueries({ queryKey: ["clientes"] }),
+        qc.invalidateQueries({ queryKey: ["caixa", "atual"] }),
+        qc.invalidateQueries({ queryKey: ["financeiro", "resumo"] }),
+        qc.invalidateQueries({ queryKey: ["estoque", "saldos"] }),
+        qc.invalidateQueries({ queryKey: ["estoque", "movimentos"] }),
+        qc.invalidateQueries({ queryKey: ["produtos"] }),
+      ]);
     },
   });
+}
+
+export async function cotarVenda(payload: { itens: { produtoId: number; apresentacaoId?: number | null; quantidade: number }[]; descontoCentavos?: number; descontoPercentual?: number }): Promise<CotacaoVendaAPI> {
+  const res = await fetch("/api/vendas/cotacao", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+  const json = await res.json();
+  if (!res.ok) throw new Error(json.error || "Erro ao calcular cotação");
+  return json.data;
 }

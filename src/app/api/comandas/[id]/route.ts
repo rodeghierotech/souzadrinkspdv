@@ -6,6 +6,7 @@ import { z } from "zod";
 import { auth } from "@/lib/auth";
 import { headers } from "next/headers";
 import { cancelarComanda, ErroComanda, obterExtratoComanda, obterItensComanda } from "@/lib/services/command-service";
+import { ErroCaixaFechado } from "@/lib/services/cash-register-service";
 
 async function checkAuth() {
   const session = await auth.api.getSession({ headers: await headers() });
@@ -43,6 +44,7 @@ export async function GET(
     if (error instanceof Error && error.message === "Unauthorized") {
       return NextResponse.json({ error: "Não autorizado" }, { status: 401 });
     }
+    if (error instanceof ErroCaixaFechado) return NextResponse.json({ code: error.code, error: error.message }, { status: 409 });
     if (error instanceof ErroComanda) return NextResponse.json({ code: error.code, error: error.message }, { status: error.status });
     return NextResponse.json({ error: "Erro interno" }, { status: 500 });
   }
@@ -101,6 +103,7 @@ export async function PUT(
     if (error instanceof Error && error.message === "Unauthorized") {
       return NextResponse.json({ error: "Não autorizado" }, { status: 401 });
     }
+    if (error instanceof ErroCaixaFechado) return NextResponse.json({ code: error.code, error: error.message }, { status: 409 });
     if (error instanceof ErroComanda) return NextResponse.json({ code: error.code, error: error.message }, { status: error.status });
     return NextResponse.json({ error: "Erro ao atualizar comanda" }, { status: 500 });
   }
@@ -120,6 +123,7 @@ export async function DELETE(
     if (error instanceof Error && error.message === "Unauthorized") {
       return NextResponse.json({ error: "Não autorizado" }, { status: 401 });
     }
+    if (error instanceof ErroCaixaFechado) return NextResponse.json({ code: error.code, error: error.message }, { status: 409 });
     if (error instanceof ErroComanda) return NextResponse.json({ code: error.code, error: error.message }, { status: error.status });
     return NextResponse.json({ error: "Erro ao cancelar" }, { status: 500 });
   }

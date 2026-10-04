@@ -82,7 +82,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Não autorizado" }, { status: 401 });
     }
     if (error instanceof ErroCaixaFechado) return NextResponse.json({ ok: false, code: error.code, error: error.message, idempotencyKey }, { status: 409 });
-    if (error instanceof ErroVenda) return NextResponse.json({ ok: false, code: error.code, error: error.message, confirmacoes: error.confirmacoes, idempotencyKey }, { status: error.status });
+    if (error instanceof ErroVenda) return NextResponse.json({ ok: false, code: error.code, error: error.message, confirmacoes: error.confirmacoes, cotacao: error.cotacao, idempotencyKey }, { status: error.status });
     if (error instanceof ZodError) return NextResponse.json({ ok: false, code: "VALIDACAO", error: error.errors[0].message, details: error.errors, idempotencyKey }, { status: 400 });
     if (error instanceof RangeError || error instanceof SyntaxError) return NextResponse.json({ ok: false, code: "VALIDACAO", error: error.message, idempotencyKey }, { status: 400 });
     console.error("[POST /api/vendas]", error);

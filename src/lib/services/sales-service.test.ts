@@ -5,7 +5,7 @@ import { createTestDb } from "../../test/create-test-db";
 import { cliente, comanda, comandaLancamento, consumo, consumoItem, consumoItemIngrediente, fichaTecnicaItem, movimentoEstoque, produto, produtoApresentacao, promocao, promocaoProduto, rateio, recebimento, recebimentoParcela } from "../../db/schema";
 import { abrirCaixa, fecharCaixa, obterTotaisCaixa } from "./cash-register-service";
 import { obterSaldos } from "./inventory-service";
-import { finalizarConsumo, adaptarVendaLegada, type FinalizarConsumoInput } from "./sales-service";
+import { finalizarConsumo, adaptarVendaLegada, cotarConsumo, type FinalizarConsumoInput } from "./sales-service";
 import { validarCadastroEstoque } from "./catalog-validation";
 
 const agora = new Date("2026-10-02T15:00:00Z");
@@ -221,7 +221,9 @@ test("adaptador legado recusa payload híbrido para não descartar rateio ou par
 test("vários itens para o mesmo novo cliente reutilizam sua comanda; tudo a prazo não recebe", async () => {
   const f = fixture("sem_controle");
   try {
-    f.input.itens = [1, 1].map((quantidade) => ({ produtoId: f.p.id, quantidade, rateios: [{ destino: "comanda", valorCentavos: 1000, novoCliente: { nome: " Ana " } }] }));
+    const cotacao = cotarConsumo({ itens: [1, 1].map((quantidade) => ({ produtoId: f.p.id, quantidade })) }, f.db, agora);
+    f.input.versaoRateio = 2; f.input.cotacaoFingerprint = cotacao.fingerprint;
+    f.input.itens = [1, 1].map((quantidade) => ({ produtoId: f.p.id, quantidade, rateios: [{ destino: "comanda", valorCentavos: 1000, novoCliente: { nome: " Ana " }, referenciaNovoCliente: "cliente-ana-1" }] }));
     f.input.parcelas = [];
     const r = await finalizarConsumo(f.input, f.db, agora);
     assert.equal(r.recebimento, null);
@@ -233,6 +235,35 @@ test("vários itens para o mesmo novo cliente reutilizam sua comanda; tudo a pra
     await finalizarConsumo({ idempotencyKey: "existente", itens: [{ produtoId: f.p.id, quantidade: 1, rateios: [{ destino: "comanda", comandaId: conta.id, valorCentavos: 1000 }] }], parcelas: [] }, f.db, agora);
     assert.equal(f.db.select().from(comanda).get()?.total, 30);
     assert.equal(f.db.select().from(comandaLancamento).all().length, 3);
+  } finally { f.close(); }
+});
+
+test("homônimos com referências opacas distintas nunca são mesclados", async () => {
+  const f = fixture("sem_controle");
+  try {
+    const itensBase = [1, 1].map((quantidade) => ({ produtoId: f.p.id, quantidade }));
+    const cotacao = cotarConsumo({ itens: itensBase }, f.db, agora);
+    const resultado = await finalizarConsumo({ idempotencyKey: "homonimos", versaoRateio: 2, cotacaoFingerprint: cotacao.fingerprint, itens: itensBase.map((item, indice) => ({ ...item, rateios: [{ destino: "comanda", valorCentavos: 1000, novoCliente: { nome: "João" }, referenciaNovoCliente: `pessoa-${indice}-unica` }] })), parcelas: [] }, f.db, agora);
+    assert.equal(f.db.select().from(cliente).all().length, 2);
+    assert.equal(f.db.select().from(comanda).all().length, 2);
+    assert.equal(resultado.destinos.length, 2); assert.ok(resultado.destinos.every((destino) => destino.label === "João" && destino.saldoRestanteCentavos === 1000));
+  } finally { f.close(); }
+});
+
+test("cotação alterada retorna nova cotação sem escrita e muda o fingerprint de replay", async () => {
+  const f = fixture("sem_controle");
+  try {
+    const antesCotacao = contar(f);
+    const cotacao = cotarConsumo({ itens: [{ produtoId: f.p.id, quantidade: 1 }] }, f.db, agora);
+    assert.deepEqual(contar(f), antesCotacao);
+    f.db.update(produto).set({ preco: 12 }).where(eq(produto.id, f.p.id)).run();
+    const input = { idempotencyKey: "quote-stale", versaoRateio: 2 as const, cotacaoFingerprint: cotacao.fingerprint, itens: [{ produtoId: f.p.id, quantidade: 1, rateios: [{ destino: "pagamento_imediato" as const, valorCentavos: 1000 }] }], parcelas: [{ formaPagamento: "pix" as const, valorCentavos: 1000 }] };
+    await assert.rejects(finalizarConsumo(input, f.db, agora), (error: unknown) => { assert.equal((error as { code: string }).code, "COTACAO_ALTERADA"); assert.equal((error as { cotacao?: { totalFinalCentavos: number } }).cotacao?.totalFinalCentavos, 1200); return true; });
+    assert.equal(f.db.select().from(consumo).all().length, 0);
+    const atual = cotarConsumo({ itens: [{ produtoId: f.p.id, quantidade: 1 }] }, f.db, agora);
+    const atualizado = { ...input, cotacaoFingerprint: atual.fingerprint, itens: [{ ...input.itens[0], rateios: [{ destino: "pagamento_imediato" as const, valorCentavos: 1200 }] }], parcelas: [{ formaPagamento: "pix" as const, valorCentavos: 1200 }] };
+    await finalizarConsumo(atualizado, f.db, agora);
+    await assert.rejects(finalizarConsumo(input, f.db, agora), (error: unknown) => { assert.equal((error as { code: string }).code, "IDEMPOTENCY_CONFLICT"); return true; });
   } finally { f.close(); }
 });
 

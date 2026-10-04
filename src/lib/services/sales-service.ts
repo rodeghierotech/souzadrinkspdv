@@ -16,7 +16,7 @@ const forma = z.enum(["dinheiro", "cartao", "pix"]);
 const novoClienteSchema = z.object({ nome: z.string().trim().min(1).max(200), telefone: z.string().trim().max(40).nullish() });
 const parteSchema = z.discriminatedUnion("destino", [
   z.object({ destino: z.literal("pagamento_imediato"), valorCentavos: positivo }),
-  z.object({ destino: z.literal("comanda"), valorCentavos: positivo, comandaId: positivo.optional(), novoCliente: novoClienteSchema.optional() }),
+  z.object({ destino: z.literal("comanda"), valorCentavos: positivo, comandaId: positivo.optional(), novoCliente: novoClienteSchema.optional(), referenciaNovoCliente: z.string().trim().regex(/^[A-Za-z0-9_-]{8,100}$/, "Referência opaca inválida.").optional() }),
 ]);
 const confirmacaoSchema = z.discriminatedUnion("tipo", [
   z.object({ tipo: z.literal("abrir_embalagem"), produtoId: positivo, quantidadeEmbalagens: positivo }),
@@ -30,6 +30,8 @@ const inputSchema = z.object({
   parcelas: z.array(z.object({ formaPagamento: forma, valorCentavos: positivo })).default([]),
   valorRecebidoDinheiroCentavos: inteiro.nonnegative().optional(),
   confirmacoes: z.array(confirmacaoSchema).default([]),
+  versaoRateio: z.literal(2).optional(),
+  cotacaoFingerprint: z.string().trim().min(1).max(200).optional(),
   // Usado exclusivamente pelo adaptador de payload legado: resolve o total dentro do tx.
   pagamentoLegado: z.object({ formaPagamento: forma }).optional(),
 });
@@ -38,7 +40,7 @@ type Pedido = z.output<typeof inputSchema>;
 type Parte = z.infer<typeof parteSchema>;
 
 export class ErroVenda extends Error {
-  constructor(readonly code: string, message: string, readonly status = 400, readonly confirmacoes: ConfirmacaoEstoque[] = []) { super(message); }
+  constructor(readonly code: string, message: string, readonly status = 400, readonly confirmacoes: ConfirmacaoEstoque[] = [], readonly cotacao?: CotacaoConsumo) { super(message); }
 }
 
 function seguro(valor: number, campo: string): number {
@@ -58,18 +60,20 @@ function normalizar(input: FinalizarConsumoInput) {
   if (pedido.descontoCentavos > 0 && pedido.descontoPercentual > 0) throw new ErroVenda("DESCONTO_INVALIDO", "Informe apenas um tipo de desconto.");
   percentual(0, pedido.descontoPercentual);
   if (pedido.pagamentoLegado && (pedido.parcelas.length || pedido.itens.some((i) => i.rateios !== undefined || i.comandaIntegralId !== undefined))) throw new ErroVenda("RATEIO_INVALIDO", "Pagamento legado não aceita rateio ou parcelas explícitas.");
+  if (pedido.versaoRateio === 2 && !pedido.cotacaoFingerprint) throw new ErroVenda("COTACAO_OBRIGATORIA", "Cotação autoritativa é obrigatória para o novo rateio.");
   for (const item of pedido.itens) {
     if (!pedido.pagamentoLegado && (item.rateios === undefined) === (item.comandaIntegralId === undefined)) throw new ErroVenda("RATEIO_INVALIDO", "Informe rateios ou uma comanda integral para cada item.");
     for (const parte of item.rateios ?? []) {
       if (parte.destino === "comanda" && Boolean(parte.comandaId) === Boolean(parte.novoCliente)) throw new ErroVenda("RATEIO_INVALIDO", "Informe comanda existente ou novo cliente para cada parte.");
+      if (pedido.versaoRateio === 2 && parte.destino === "comanda" && parte.novoCliente && !parte.referenciaNovoCliente) throw new ErroVenda("RATEIO_INVALIDO", "Referência do novo cliente é obrigatória.");
     }
   }
   // A ordem dos itens é material: determina o último item que recebe o resto do desconto.
   // Confirmações autorizam o plano atual e não alteram a identidade financeira do pedido.
   const canonico = {
-    itens: pedido.itens.map((i) => ({ produtoId: i.produtoId, apresentacaoId: i.apresentacaoId ?? null, quantidade: i.quantidade, ...(i.comandaIntegralId ? { comandaIntegralId: i.comandaIntegralId } : {}), rateios: i.rateios?.map((p) => p.destino === "pagamento_imediato" ? { destino: p.destino, valorCentavos: p.valorCentavos } : { destino: p.destino, valorCentavos: p.valorCentavos, comandaId: p.comandaId ?? null, novoCliente: p.novoCliente ? { nome: p.novoCliente.nome, telefone: p.novoCliente.telefone || null } : null }) ?? null })),
+    itens: pedido.itens.map((i) => ({ produtoId: i.produtoId, apresentacaoId: i.apresentacaoId ?? null, quantidade: i.quantidade, ...(i.comandaIntegralId ? { comandaIntegralId: i.comandaIntegralId } : {}), rateios: i.rateios?.map((p) => p.destino === "pagamento_imediato" ? { destino: p.destino, valorCentavos: p.valorCentavos } : { destino: p.destino, valorCentavos: p.valorCentavos, comandaId: p.comandaId ?? null, novoCliente: p.novoCliente ? { nome: p.novoCliente.nome, telefone: p.novoCliente.telefone || null } : null, referenciaNovoCliente: p.referenciaNovoCliente ?? null }) ?? null })),
     descontoCentavos: pedido.descontoCentavos, descontoPercentual: pedido.descontoPercentual,
-    parcelas: pedido.parcelas, valorRecebidoDinheiroCentavos: pedido.valorRecebidoDinheiroCentavos ?? null,
+    parcelas: pedido.parcelas, valorRecebidoDinheiroCentavos: pedido.valorRecebidoDinheiroCentavos ?? null, versaoRateio: pedido.versaoRateio ?? null, cotacaoFingerprint: pedido.cotacaoFingerprint ?? null,
     pagamentoLegado: pedido.pagamentoLegado ?? null,
   };
   return { pedido, requestFingerprint: createHash("sha256").update(JSON.stringify(canonico)).digest("hex") };
@@ -143,22 +147,78 @@ function distribuirDesconto(subtotais: number[], desconto: number): number[] {
   return subtotais.map((valor, i) => valor - descontos[i]);
 }
 
+function resolverCotacaoInterna(pedido: Pedido, tx: EstoqueTx, agora: Date) {
+  const promos = promocoesAtuais(tx);
+  const demandas: Demanda[] = [];
+  const itens = pedido.itens.map((item) => {
+    const p = tx.select().from(produto).where(eq(produto.id, item.produtoId)).get();
+    if (!p?.ativo) throw new ErroVenda("PRODUTO_INVALIDO", `Produto ${item.produtoId} não encontrado ou inativo.`);
+    const a = item.apresentacaoId ? tx.select().from(produtoApresentacao).where(and(eq(produtoApresentacao.id, item.apresentacaoId), eq(produtoApresentacao.produtoId, p.id))).get() : undefined;
+    if (item.apresentacaoId && !a?.ativo) throw new ErroVenda("APRESENTACAO_INVALIDA", "Apresentação ativa não encontrada para o produto.");
+    const quantidadeBase = a ? converterApresentacao(a, item.quantidade) : item.quantidade;
+    const preco = a?.precoCentavos ?? centavos(p.preco);
+    if (!Number.isSafeInteger(preco) || preco <= 0) throw new ErroVenda("PRECO_INVALIDO", "Preço deve ser positivo em centavos seguros.");
+    const precoPromocional = promos.filter((promo) => promo.produtoIds.includes(p.id) && isPromocaoValida(promo, agora)).reduce((menor, promo) => Math.min(menor, aplicarPromocaoCentavos(preco, promo).precoFinalCentavos), preco);
+    const ingredientes: { ingredienteId: number; nomeIngrediente: string; quantidadeMl: number }[] = [];
+    if (p.tipoEstoque === "unidade" || p.tipoEstoque === "liquido") {
+      const tipoSaldo = a?.tipoSaldo ?? "unidades_fechadas";
+      if (p.tipoEstoque === "unidade" && tipoSaldo !== "unidades_fechadas") throw new ErroVenda("APRESENTACAO_INVALIDA", "Produto por unidade exige unidades fechadas.");
+      demandas.push({ produto: p, tipoSaldo, quantidade: quantidadeBase, tipoMovimento: "venda" });
+    } else if (p.tipoEstoque === "preparado") {
+      if (a && a.tipoSaldo !== "unidades_fechadas") throw new ErroVenda("APRESENTACAO_INVALIDA", "Preparado exige apresentação em unidades.");
+      const ficha = tx.select().from(fichaTecnicaItem).where(eq(fichaTecnicaItem.produtoPreparadoId, p.id)).orderBy(asc(fichaTecnicaItem.id)).all();
+      if (!ficha.length) throw new ErroVenda("FICHA_INVALIDA", "Produto preparado exige ficha técnica.");
+      for (const componente of ficha) {
+        const ingrediente = tx.select().from(produto).where(eq(produto.id, componente.ingredienteId)).get();
+        if (!ingrediente?.ativo || ingrediente.tipoEstoque !== "liquido" || ingrediente.id === p.id) throw new ErroVenda("FICHA_INVALIDA", "Ingrediente ativo líquido não encontrado.");
+        const quantidadeMl = seguro(componente.quantidadeMl * quantidadeBase, "Volume de ingrediente");
+        ingredientes.push({ ingredienteId: ingrediente.id, nomeIngrediente: ingrediente.nome, quantidadeMl });
+        demandas.push({ produto: ingrediente, tipoSaldo: "volume_aberto_ml", quantidade: quantidadeMl, tipoMovimento: "consumo_ficha" });
+      }
+    }
+    return { input: item, produto: p, apresentacaoId: a?.id ?? null, apresentacaoNome: a?.nome ?? null, preco, bruto: seguro(preco * item.quantidade, "Subtotal bruto"), promocional: seguro(precoPromocional * item.quantidade, "Subtotal promocional"), ingredientes };
+  });
+  const bruto = soma(itens.map((i) => i.bruto));
+  const aposPromocoes = soma(itens.map((i) => i.promocional));
+  const descontoManual = pedido.descontoPercentual ? percentual(aposPromocoes, pedido.descontoPercentual) : pedido.descontoCentavos;
+  const finais = distribuirDesconto(itens.map((i) => i.promocional), descontoManual);
+  const totalFinalCentavos = soma(finais);
+  const base = { itens: itens.map((item, indice) => ({ produtoId: item.produto.id, apresentacaoId: item.apresentacaoId, nomeProduto: item.produto.nome, apresentacaoNome: item.apresentacaoNome, quantidade: item.input.quantidade, precoUnitarioCentavos: item.preco, subtotalCentavos: finais[indice] })), totalBrutoCentavos: bruto, descontoCentavos: bruto - totalFinalCentavos, totalFinalCentavos };
+  return { ...base, fingerprint: createHash("sha256").update(JSON.stringify(base)).digest("hex"), itensResolvidos: itens, finais, demandas };
+}
+
+export type CotacaoConsumo = Omit<ReturnType<typeof resolverCotacaoInterna>, "itensResolvidos" | "finais" | "demandas">;
+export function cotarConsumo(input: { itens: { produtoId: number; apresentacaoId?: number | null; quantidade: number }[]; descontoCentavos?: number; descontoPercentual?: number }, conexao: DB = db, agora = new Date()): CotacaoConsumo {
+  const { pedido } = normalizar({ idempotencyKey: "cotacao", itens: input.itens.map((item) => ({ ...item, rateios: [] })), parcelas: [], descontoCentavos: input.descontoCentavos, descontoPercentual: input.descontoPercentual });
+  return conexao.transaction((tx) => { const { itensResolvidos: _i, finais: _f, demandas: _d, ...cotacao } = resolverCotacaoInterna(pedido, tx, agora); return cotacao; });
+}
+
 function carregarResultado(registro: Consumo, tx: EstoqueTx, pedido: Pedido) {
   const itens = tx.select().from(consumoItem).where(eq(consumoItem.consumoId, registro.id)).orderBy(asc(consumoItem.id)).all().map((i) => ({
     ...i, vendaId: registro.id, precoUnitario: i.precoUnitarioCentavos / 100, subtotal: i.subtotalCentavos / 100,
     ingredientes: tx.select().from(consumoItemIngrediente).where(eq(consumoItemIngrediente.consumoItemId, i.id)).orderBy(asc(consumoItemIngrediente.id)).all(),
-    rateios: tx.select().from(rateio).where(eq(rateio.consumoItemId, i.id)).orderBy(asc(rateio.id)).all(),
+    rateios: tx.select().from(rateio).where(eq(rateio.consumoItemId, i.id)).orderBy(asc(rateio.id)).all().map((parte) => {
+      if (parte.destino === "pagamento_imediato" || !parte.comandaId) return { ...parte, destinoLabel: "Pagamento imediato", saldoRestanteCentavos: null };
+      const extrato = obterExtratoComanda(parte.comandaId, tx);
+      return { ...parte, destinoLabel: extrato.cliente?.nome || extrato.comanda.identificador, saldoRestanteCentavos: extrato.saldoCentavos };
+    }),
   }));
   const recibo = tx.select().from(recebimento).where(eq(recebimento.consumoId, registro.id)).get() ?? null;
   const parcelas = recibo ? tx.select().from(recebimentoParcela).where(eq(recebimentoParcela.recebimentoId, recibo.id)).orderBy(asc(recebimentoParcela.id)).all() : [];
   const dinheiroGratuitoLegado = registro.totalFinalCentavos === 0 && pedido.pagamentoLegado?.formaPagamento === "dinheiro" ? pedido.valorRecebidoDinheiroCentavos ?? null : null;
+  const destinosMap = new Map<string, { tipo: "imediato" | "comanda"; label: string; valorCentavos: number; saldoRestanteCentavos: number | null }>();
+  for (const parte of itens.flatMap((item) => item.rateios)) {
+    const chave = parte.destino === "pagamento_imediato" ? "imediato" : `comanda:${parte.comandaId}`;
+    const anterior = destinosMap.get(chave);
+    destinosMap.set(chave, { tipo: parte.destino === "pagamento_imediato" ? "imediato" : "comanda", label: parte.destinoLabel, valorCentavos: (anterior?.valorCentavos ?? 0) + parte.valorCentavos, saldoRestanteCentavos: parte.saldoRestanteCentavos });
+  }
   return {
     ...registro, consumoId: registro.id, total: registro.totalBrutoCentavos / 100, totalFinal: registro.totalFinalCentavos / 100,
     descontoValor: registro.descontoCentavos ? registro.descontoCentavos / 100 : null, descontoPercentual: null,
     formaPagamento: parcelas.length === 1 ? parcelas[0].formaPagamento : parcelas.length ? "misto" as const : pedido.pagamentoLegado?.formaPagamento ?? null,
     valorRecebido: recibo?.valorRecebidoDinheiroCentavos == null ? (dinheiroGratuitoLegado === null ? null : dinheiroGratuitoLegado / 100) : recibo.valorRecebidoDinheiroCentavos / 100,
     troco: recibo?.trocoCentavos == null ? (dinheiroGratuitoLegado === null ? null : dinheiroGratuitoLegado / 100) : recibo.trocoCentavos / 100,
-    itens, recebimento: recibo, parcelas,
+    itens, recebimento: recibo, parcelas, destinos: [...destinosMap.values()],
     movimentosFisicos: tx.select().from(movimentoEstoque).where(and(eq(movimentoEstoque.origemTipo, "consumo"), eq(movimentoEstoque.origemId, registro.id))).orderBy(asc(movimentoEstoque.id)).all(),
   };
 }
@@ -174,42 +234,9 @@ export async function finalizarConsumo(input: FinalizarConsumoInput, conexao: DB
       return carregarResultado(existente, tx, pedido);
     }
     const caixa = exigirCaixaAberto(tx, agora);
-    const promos = promocoesAtuais(tx);
-    const demandas: Demanda[] = [];
-    const itens = pedido.itens.map((item) => {
-      const p = tx.select().from(produto).where(eq(produto.id, item.produtoId)).get();
-      if (!p?.ativo) throw new ErroVenda("PRODUTO_INVALIDO", `Produto ${item.produtoId} não encontrado ou inativo.`);
-      const a = item.apresentacaoId ? tx.select().from(produtoApresentacao).where(and(eq(produtoApresentacao.id, item.apresentacaoId), eq(produtoApresentacao.produtoId, p.id))).get() : undefined;
-      if (item.apresentacaoId && !a?.ativo) throw new ErroVenda("APRESENTACAO_INVALIDA", "Apresentação ativa não encontrada para o produto.");
-      const quantidadeBase = a ? converterApresentacao(a, item.quantidade) : item.quantidade;
-      const preco = a?.precoCentavos ?? centavos(p.preco);
-      if (!Number.isSafeInteger(preco) || preco <= 0) throw new ErroVenda("PRECO_INVALIDO", "Preço deve ser positivo em centavos seguros.");
-      const precoPromocional = promos.filter((promo) => promo.produtoIds.includes(p.id) && isPromocaoValida(promo, agora))
-        .reduce((menor, promo) => Math.min(menor, aplicarPromocaoCentavos(preco, promo).precoFinalCentavos), preco);
-      const ingredientes: { ingredienteId: number; nomeIngrediente: string; quantidadeMl: number }[] = [];
-      if (p.tipoEstoque === "unidade" || p.tipoEstoque === "liquido") {
-        const tipoSaldo = a?.tipoSaldo ?? "unidades_fechadas";
-        if (p.tipoEstoque === "unidade" && tipoSaldo !== "unidades_fechadas") throw new ErroVenda("APRESENTACAO_INVALIDA", "Produto por unidade exige unidades fechadas.");
-        demandas.push({ produto: p, tipoSaldo, quantidade: quantidadeBase, tipoMovimento: "venda" });
-      } else if (p.tipoEstoque === "preparado") {
-        if (a && a.tipoSaldo !== "unidades_fechadas") throw new ErroVenda("APRESENTACAO_INVALIDA", "Preparado exige apresentação em unidades.");
-        const ficha = tx.select().from(fichaTecnicaItem).where(eq(fichaTecnicaItem.produtoPreparadoId, p.id)).orderBy(asc(fichaTecnicaItem.id)).all();
-        if (!ficha.length) throw new ErroVenda("FICHA_INVALIDA", "Produto preparado exige ficha técnica.");
-        for (const componente of ficha) {
-          const ingrediente = tx.select().from(produto).where(eq(produto.id, componente.ingredienteId)).get();
-          if (!ingrediente?.ativo || ingrediente.tipoEstoque !== "liquido" || ingrediente.id === p.id) throw new ErroVenda("FICHA_INVALIDA", "Ingrediente ativo líquido não encontrado.");
-          const quantidadeMl = seguro(componente.quantidadeMl * quantidadeBase, "Volume de ingrediente");
-          ingredientes.push({ ingredienteId: ingrediente.id, nomeIngrediente: ingrediente.nome, quantidadeMl });
-          demandas.push({ produto: ingrediente, tipoSaldo: "volume_aberto_ml", quantidade: quantidadeMl, tipoMovimento: "consumo_ficha" });
-        }
-      }
-      return { input: item, produto: p, apresentacaoId: a?.id ?? null, preco, bruto: seguro(preco * item.quantidade, "Subtotal bruto"), promocional: seguro(precoPromocional * item.quantidade, "Subtotal promocional"), ingredientes };
-    });
-    const bruto = soma(itens.map((i) => i.bruto));
-    const aposPromocoes = soma(itens.map((i) => i.promocional));
-    const descontoManual = pedido.descontoPercentual ? percentual(aposPromocoes, pedido.descontoPercentual) : pedido.descontoCentavos;
-    const finais = distribuirDesconto(itens.map((i) => i.promocional), descontoManual);
-    const totalFinal = soma(finais);
+    const cotacao = resolverCotacaoInterna(pedido, tx, agora);
+    const { itensResolvidos: itens, finais, demandas, totalBrutoCentavos: bruto, totalFinalCentavos: totalFinal } = cotacao;
+    if (pedido.cotacaoFingerprint && pedido.cotacaoFingerprint !== cotacao.fingerprint) throw new ErroVenda("COTACAO_ALTERADA", "Preços ou promoções mudaram. Revise a divisão antes de concluir.", 409, [], (({ itensResolvidos: _i, finais: _f, demandas: _d, ...publica }) => publica)(cotacao));
     const partes = itens.map((i, indice): Parte[] => pedido.pagamentoLegado
       ? (finais[indice] ? [{ destino: "pagamento_imediato", valorCentavos: finais[indice] }] : [])
       : i.input.comandaIntegralId
@@ -233,13 +260,13 @@ export async function finalizarConsumo(input: FinalizarConsumoInput, conexao: DB
     for (const [indice, item] of itens.entries()) {
       const itemSalvo = tx.insert(consumoItem).values({ consumoId: registro.id, produtoId: item.produto.id, apresentacaoId: item.apresentacaoId, nomeProduto: item.produto.nome, quantidade: item.input.quantidade, precoUnitarioCentavos: item.preco, subtotalCentavos: finais[indice], createdAt: agora }).returning().get();
       if (item.ingredientes.length) tx.insert(consumoItemIngrediente).values(item.ingredientes.map((i) => ({ ...i, consumoItemId: itemSalvo.id, createdAt: agora }))).run();
-      for (const parte of partes[indice]) {
+      for (const [indiceParte, parte] of partes[indice].entries()) {
         let comandaId: number | null = null;
         let comandaLancamentoId: number | null = null;
         if (parte.destino === "comanda") {
           comandaId = parte.comandaId ?? null;
           if (parte.novoCliente) {
-            const chaveCliente = JSON.stringify({ nome: parte.novoCliente.nome, telefone: parte.novoCliente.telefone || null });
+            const chaveCliente = parte.referenciaNovoCliente ?? `legado:${indice}:${indiceParte}`;
             comandaId = novasComandas.get(chaveCliente) ?? null;
             if (!comandaId) {
               const pessoa = tx.insert(cliente).values({ nome: parte.novoCliente.nome, telefone: parte.novoCliente.telefone || null, createdAt: agora, updatedAt: agora }).returning().get();

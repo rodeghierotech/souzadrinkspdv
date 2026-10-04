@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -22,13 +22,23 @@ export function SplitSaleModal({ open, totalCentavos, comandas, onClose, onSubmi
   const [entregue, setEntregue] = useState("");
   const [busca, setBusca] = useState("");
   const [erro, setErro] = useState<string | null>(null);
-  useEffect(() => { if (open && totalCentavos > 0) { const valores = criarDivisaoIgual(totalCentavos, Math.min(2, totalCentavos)); setPartes(valores.map((v, i) => novaParte(`parte-${i + 1}`, v))); setParcelas([{ formaPagamento: "dinheiro", valorCentavos: totalCentavos }]); setEntregue((totalCentavos / 100).toFixed(2).replace(".", ",")); setErro(null); } }, [open, totalCentavos]);
+  const estavaAberto = useRef(false);
+  useEffect(() => {
+    if (!open) { estavaAberto.current = false; return; }
+    if (totalCentavos <= 0) return;
+    setPartes((atuais) => {
+      const quantidade = estavaAberto.current && atuais.length ? Math.min(atuais.length, totalCentavos) : Math.min(2, totalCentavos);
+      const valores = criarDivisaoIgual(totalCentavos, quantidade);
+      return valores.map((valor, indice) => atuais[indice] ? { ...atuais[indice], valorCentavos: valor } : novaParte(`parte-${indice + 1}`, valor));
+    });
+    estavaAberto.current = true; setErro(null);
+  }, [open, totalCentavos]);
   const imediato = useMemo(() => partes.filter((p) => p.destino.tipo === "imediato").reduce((s, p) => s + p.valorCentavos, 0), [partes]);
   const comandasFiltradas = useMemo(() => { const termo = busca.trim().toLocaleLowerCase("pt-BR"); return termo ? comandas.filter((c) => `${c.cliente?.nome || ""} ${c.identificador} ${c.cliente?.telefone || ""}`.toLocaleLowerCase("pt-BR").includes(termo)) : comandas; }, [busca, comandas]);
   useEffect(() => { if (!open) return; setParcelas(imediato ? [{ formaPagamento: "dinheiro", valorCentavos: imediato }] : []); setEntregue(imediato ? (imediato / 100).toFixed(2).replace(".", ",") : ""); }, [imediato, open]);
 
   const atualizarDestino = (indice: number, tipo: string) => setPartes((atuais) => atuais.map((p, i) => i !== indice ? p : {
-    ...p, destino: tipo === "imediato" ? { tipo: "imediato", label: "Pagamento imediato" } : tipo === "novo" ? { tipo: "novo_cliente", label: "Nova comanda", nome: "", telefone: "" } : { tipo: "comanda", label: comandas.find((c) => c.id === Number(tipo))?.cliente?.nome || comandas.find((c) => c.id === Number(tipo))?.identificador || "Comanda", comandaId: Number(tipo) }
+    ...p, destino: tipo === "imediato" ? { tipo: "imediato", label: "Pagamento imediato" } : tipo === "novo" ? { tipo: "novo_cliente", label: "Nova comanda", nome: "", telefone: "", referencia: crypto.randomUUID() } : { tipo: "comanda", label: comandas.find((c) => c.id === Number(tipo))?.cliente?.nome || comandas.find((c) => c.id === Number(tipo))?.identificador || "Comanda", comandaId: Number(tipo) }
   }));
   const concluir = () => { try { validarDivisao(totalCentavos, partes); const temDinheiro = parcelas.some((p) => p.formaPagamento === "dinheiro"); const valorEntregue = temDinheiro ? lerCentavos(entregue) : undefined; validarParcelas(imediato, parcelas, valorEntregue); setErro(null); onSubmit({ partes, parcelas, ...(valorEntregue !== undefined ? { valorRecebidoDinheiroCentavos: valorEntregue } : {}) }); } catch (e) { setErro(e instanceof Error ? e.message : "Confira a divisão."); } };
 

@@ -7,8 +7,8 @@ import type { ConfirmacaoEstoque } from "@/lib/domain/inventory";
 
 function chave(c: ConfirmacaoEstoque) { return c.tipo === "abrir_embalagem" ? `abrir:${c.produtoId}:${c.quantidadeEmbalagens}` : `negativo:${c.produtoId}:${c.tipoSaldo}:${c.deficitBase}`; }
 
-export function StockConfirmationModal({ open, confirmacoes, nomes = {}, onDismiss, onConfirm, pending = false }: {
-  open: boolean; confirmacoes: ConfirmacaoEstoque[]; nomes?: Record<number, string>; onDismiss: () => void; onConfirm: (confirmacoes: ConfirmacaoEstoque[]) => void; pending?: boolean;
+export function StockConfirmationModal({ open, confirmacoes, nomes = {}, onDismiss, onConfirm, pending = false, disabled = false }: {
+  open: boolean; confirmacoes: ConfirmacaoEstoque[]; nomes?: Record<number, string>; onDismiss: () => void; onConfirm: (confirmacoes: ConfirmacaoEstoque[]) => void; pending?: boolean; disabled?: boolean;
 }) {
   const todas = useMemo(() => new Set(confirmacoes.map(chave)), [confirmacoes]);
   const [aceitas, setAceitas] = useState<Set<string>>(new Set());
@@ -20,6 +20,6 @@ export function StockConfirmationModal({ open, confirmacoes, nomes = {}, onDismi
       <input type="checkbox" checked={aceitas.has(id)} onChange={(e) => setAceitas((atual) => { const novo = new Set(atual); e.target.checked ? novo.add(id) : novo.delete(id); return novo; })} />
       <span>{c.tipo === "abrir_embalagem" ? <>Abrir <strong>{c.quantidadeEmbalagens}</strong> embalagem(ns) de {nome}.</> : <>Permitir saldo negativo de {nome}: déficit projetado de <strong>{c.deficitBase}{c.tipoSaldo === "volume_aberto_ml" ? " ml" : " unidade(s)"}</strong>.</>}</span>
     </label>; })}</div>
-    <DialogFooter><Button variant="outline" onClick={onDismiss}>Agora não</Button><Button disabled={!completas || pending} onClick={() => onConfirm(confirmacoes)}>Confirmar e reenviar</Button></DialogFooter>
+    <DialogFooter><Button variant="outline" onClick={onDismiss}>Agora não</Button><Button disabled={!completas || pending || disabled} onClick={() => onConfirm(confirmacoes)}>Confirmar e reenviar</Button></DialogFooter>
   </DialogContent></Dialog>;
 }

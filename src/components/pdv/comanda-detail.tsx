@@ -31,6 +31,9 @@ import { PaymentParts } from "./payment-parts";
 import { formatarCentavos, lerCentavos } from "@/hooks/use-caixa";
 import { validarParcelas, type ParcelaCheckout } from "@/lib/pdv-checkout";
 import { prepararTentativaVenda, type TentativaVenda } from "@/lib/sales-request";
+import { ErroItemComandaApi } from "@/lib/command-item-request";
+import type { ConfirmacaoEstoque } from "@/lib/domain/inventory";
+import { StockConfirmationModal } from "./stock-confirmation-modal";
 
 interface ComandaDetailProps {
   comanda: ComandaAPI;
@@ -39,7 +42,7 @@ interface ComandaDetailProps {
   mutationsEnabled?: boolean;
 }
 
-export function ComandaDetail({ comanda, onClose, onFechada, mutationsEnabled = true }: ComandaDetailProps) {
+export function ComandaDetail({ comanda, onClose, onFechada, mutationsEnabled = false }: ComandaDetailProps) {
   const removeItemMutation = useRemoveItem();
   const addItemMutation    = useAddItem();
   const updateComanda      = useUpdateComanda();
@@ -50,6 +53,8 @@ export function ComandaDetail({ comanda, onClose, onFechada, mutationsEnabled = 
   const [parcelas, setParcelas] = useState<ParcelaCheckout[]>([]);
   const [entregue, setEntregue] = useState("");
   const tentativaReceber = useRef<TentativaVenda<{ valorCentavos: number; parcelas: ParcelaCheckout[]; valorRecebidoDinheiroCentavos?: number }> | null>(null);
+  const [incrementoPendente, setIncrementoPendente] = useState<ComandaItemAPI | null>(null);
+  const [confirmacoesIncremento, setConfirmacoesIncremento] = useState<ConfirmacaoEstoque[]>([]);
 
   // Rastrear qual item está em loading para feedback visual por item
   const [loadingItems, setLoadingItems] = useState<Record<number, boolean>>({});
@@ -74,8 +79,9 @@ export function ComandaDetail({ comanda, onClose, onFechada, mutationsEnabled = 
         apresentacaoId: item.apresentacaoId ?? undefined,
         quantidade: 1,
       });
-    } catch {
-      toast.error("Erro ao aumentar quantidade");
+    } catch (error) {
+      if (error instanceof ErroItemComandaApi && error.status === 409 && error.confirmacoes?.length) { setIncrementoPendente(item); setConfirmacoesIncremento(error.confirmacoes); return; }
+      toast.error(error instanceof Error ? error.message : "Erro ao aumentar quantidade");
     } finally {
       setItemLoading(item.id, false);
     }
@@ -98,6 +104,17 @@ export function ComandaDetail({ comanda, onClose, onFechada, mutationsEnabled = 
     }
   };
 
+  const confirmarIncremento = async (confirmacoes: ConfirmacaoEstoque[]) => {
+    if (!incrementoPendente || !mutationsEnabled) return;
+    try {
+      await addItemMutation.mutateAsync({ comandaId: comanda.id, produtoId: incrementoPendente.produtoId, apresentacaoId: incrementoPendente.apresentacaoId ?? undefined, quantidade: 1, confirmacoes });
+      setIncrementoPendente(null); setConfirmacoesIncremento([]); toast.success("Item adicionado");
+    } catch (error) {
+      if (error instanceof ErroItemComandaApi && error.status === 409 && error.confirmacoes?.length) { setConfirmacoesIncremento(error.confirmacoes); return; }
+      toast.error(error instanceof Error ? error.message : "Erro ao confirmar estoque");
+    }
+  };
+
   const handleRemoveAll = async (item: ComandaItemAPI, nome: string) => {
     if (!mutationsEnabled) return;
     if (!item.acao) return;
@@ -117,18 +134,8 @@ export function ComandaDetail({ comanda, onClose, onFechada, mutationsEnabled = 
     }
   };
 
-  const handleFechar = async () => {
-    try {
-      await updateComanda.mutateAsync({ id: comanda.id, data: { status: "fechada" } });
-      toast.success(`✅ Comanda "${comanda.identificador}" finalizada!`);
-      onFechada?.();
-      onClose?.();
-    } catch {
-      toast.error("Erro ao fechar comanda");
-    }
-  };
-
   const handleCancelar = async () => {
+    if (!mutationsEnabled) return;
     try {
       await updateComanda.mutateAsync({ id: comanda.id, data: { status: "cancelada" } });
       toast.success("Comanda cancelada");
@@ -139,10 +146,12 @@ export function ComandaDetail({ comanda, onClose, onFechada, mutationsEnabled = 
   };
 
   const abrirRecebimento = () => {
+    if (!mutationsEnabled) return;
     const texto = (saldoCentavos / 100).toFixed(2).replace(".", ",");
     setValorReceber(texto); setParcelas([{ formaPagamento: "dinheiro", valorCentavos: saldoCentavos }]); setEntregue(texto); setShowReceber(true);
   };
   const handleReceber = async () => {
+    if (!mutationsEnabled) return;
     try {
       const valorCentavos = lerCentavos(valorReceber);
       if (valorCentavos > saldoCentavos) throw new Error("O recebimento não pode superar o saldo.");
@@ -243,7 +252,7 @@ export function ComandaDetail({ comanda, onClose, onFechada, mutationsEnabled = 
                   </span>
 
                   {/* Linha legada é editável; snapshot novo só remove o consumo inteiro. */}
-                  {isAberta && item.acao?.tipo === "item_legado" && (
+                  {isAberta && mutationsEnabled && item.acao?.tipo === "item_legado" && (
                     <div className="flex items-center gap-1.5 shrink-0">
                       <QuantityControl
                         quantity={item.quantidade}
@@ -267,7 +276,7 @@ export function ComandaDetail({ comanda, onClose, onFechada, mutationsEnabled = 
                       </button>
                     </div>
                   )}
-                  {isAberta && item.acao?.tipo === "consumo_inteiro" && (
+                  {isAberta && mutationsEnabled && item.acao?.tipo === "consumo_inteiro" && (
                     <button
                       onClick={() => handleRemoveAll(item, item.produto.nome)}
                       disabled={isLoading}
@@ -292,7 +301,7 @@ export function ComandaDetail({ comanda, onClose, onFechada, mutationsEnabled = 
         <p className="text-[11px] uppercase tracking-wide text-text-muted mb-1">Extrato</p>
         {comanda.lancamentos.map((l) => <div key={l.id} className="flex items-center justify-between gap-2 py-1 text-xs">
           <span className="text-text-secondary truncate">{l.descricao}</span><span className={l.tipo === "debito" ? "text-danger font-mono" : "text-success font-mono"}>{l.tipo === "debito" ? "+" : "-"}{formatarCentavos(l.valorCentavos)}</span>
-          {l.tipo === "credito" && l.origemTipo === "recebimento" && l.origemId && <button disabled={!mutationsEnabled || estornarMutation.isPending} className="text-danger underline" onClick={async () => { try { await estornarMutation.mutateAsync({ comandaId: comanda.id, recebimentoId: l.origemId! }); toast.success("Recebimento estornado"); } catch (e) { toast.error(e instanceof Error ? e.message : "Erro ao estornar"); } }}>Estornar</button>}
+          {mutationsEnabled && l.tipo === "credito" && l.origemTipo === "recebimento" && l.origemId && <button disabled={estornarMutation.isPending} className="text-danger underline" onClick={async () => { if (!mutationsEnabled) return; try { await estornarMutation.mutateAsync({ comandaId: comanda.id, recebimentoId: l.origemId! }); toast.success("Recebimento estornado"); } catch (e) { toast.error(e instanceof Error ? e.message : "Erro ao estornar"); } }}>Estornar</button>}
         </div>)}
       </div>}
 
@@ -312,7 +321,7 @@ export function ComandaDetail({ comanda, onClose, onFechada, mutationsEnabled = 
           </p>
         </div>
 
-        {isAberta && (
+        {isAberta && mutationsEnabled && (
           <div className="p-3 space-y-2">
             <Button
               className="w-full h-12 text-base font-bold gap-2"
@@ -332,6 +341,7 @@ export function ComandaDetail({ comanda, onClose, onFechada, mutationsEnabled = 
                   variant="outline"
                   className="w-full h-9 text-danger border-danger/20 hover:bg-danger/5 hover:text-danger gap-2"
                   size="sm"
+                  disabled={!mutationsEnabled}
                 >
                   <XCircle className="w-3.5 h-3.5" />
                   Cancelar comanda
@@ -360,6 +370,8 @@ export function ComandaDetail({ comanda, onClose, onFechada, mutationsEnabled = 
           </div>
         )}
 
+        {isAberta && !mutationsEnabled && <div className="p-3 text-center text-xs text-text-muted">Modo consulta · alterações desabilitadas</div>}
+
         {!isAberta && (
           <div className="p-3 text-center">
             <p className="text-text-muted text-xs">
@@ -374,8 +386,9 @@ export function ComandaDetail({ comanda, onClose, onFechada, mutationsEnabled = 
         <DialogHeader><DialogTitle>Receber comanda</DialogTitle><DialogDescription>Saldo atual: {formatarCentavos(saldoCentavos)}. Um recebimento parcial mantém a comanda aberta; saldo zero fecha automaticamente.</DialogDescription></DialogHeader>
         <div className="space-y-3"><div><label className="text-xs text-text-muted">Valor a receber</label><Input value={valorReceber} onChange={(e) => { setValorReceber(e.target.value); try { const v = lerCentavos(e.target.value); setParcelas([{ formaPagamento: "dinheiro", valorCentavos: v }]); setEntregue(e.target.value); } catch {} }} /></div>
         <PaymentParts totalCentavos={(() => { try { return lerCentavos(valorReceber); } catch { return 0; } })()} parcelas={parcelas} onChange={setParcelas} entregue={entregue} onEntregueChange={setEntregue} /></div>
-        <DialogFooter><Button variant="outline" onClick={() => setShowReceber(false)}>Cancelar</Button><Button onClick={handleReceber} disabled={receberMutation.isPending}>Confirmar recebimento</Button></DialogFooter>
+        <DialogFooter><Button variant="outline" onClick={() => setShowReceber(false)}>Cancelar</Button><Button onClick={handleReceber} disabled={receberMutation.isPending || !mutationsEnabled}>Confirmar recebimento</Button></DialogFooter>
       </DialogContent></Dialog>
+      <StockConfirmationModal open={confirmacoesIncremento.length > 0} confirmacoes={confirmacoesIncremento} nomes={incrementoPendente ? { [incrementoPendente.produtoId]: incrementoPendente.produto.nome } : {}} onDismiss={() => { setIncrementoPendente(null); setConfirmacoesIncremento([]); }} onConfirm={confirmarIncremento} pending={addItemMutation.isPending} disabled={!mutationsEnabled} />
     </div>
   );
 }

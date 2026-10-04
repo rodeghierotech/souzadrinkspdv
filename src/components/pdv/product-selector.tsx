@@ -14,6 +14,7 @@ import { ProdutoForm } from "@/components/produtos/produto-form";
 import { getCategoriaColor, getCategoriaEmoji, formatCurrency, cn } from "@/lib/utils";
 import { Search, Scan, Plus, AlertCircle } from "lucide-react";
 import type { ProdutoAPI } from "@/types";
+import { rotuloPrecoApresentacao } from "@/lib/pdv-checkout";
 
 const CATEGORIAS = [
   { value: "todos", label: "Todos" },
@@ -41,7 +42,7 @@ export function ProductSelector({ comandaId, mutationsEnabled = true }: ProductS
   const [apresentacaoPendente, setApresentacaoPendente] = useState<number | undefined>();
   const searchRef = useRef<HTMLInputElement>(null);
 
-  const { data: produtos = [], isLoading, isError } = useProdutos({
+  const { data: produtos = [], isLoading, isError, refetch } = useProdutos({
     search: search || undefined,
     categoria: categoria !== "todos" ? categoria : undefined,
   });
@@ -110,7 +111,7 @@ export function ProductSelector({ comandaId, mutationsEnabled = true }: ProductS
 
   const noComanda = !comandaId;
   const confirmar = async (aceitas: ConfirmacaoEstoque[]) => {
-    if (!comandaId || !pendente) return;
+    if (!mutationsEnabled || !comandaId || !pendente) return;
     try {
       await addItemMutation.mutateAsync({ comandaId, produtoId: pendente.id, apresentacaoId: apresentacaoPendente, quantidade: 1, confirmacoes: aceitas });
       toast.success(`+1 ${pendente.nome}`); setConfirmacoes([]); setPendente(null); setApresentacaoPendente(undefined);
@@ -180,6 +181,7 @@ export function ProductSelector({ comandaId, mutationsEnabled = true }: ProductS
           <div className="flex flex-col items-center justify-center h-40 text-center gap-2">
             <AlertCircle className="w-8 h-8 text-danger/40" />
             <p className="text-text-muted text-sm">Erro ao carregar produtos</p>
+            <Button variant="outline" size="sm" onClick={() => refetch()}>Tentar novamente</Button>
           </div>
         ) : produtos.length === 0 ? (
           <div className="flex flex-col items-center justify-center h-40 text-center gap-3">
@@ -252,7 +254,7 @@ export function ProductSelector({ comandaId, mutationsEnabled = true }: ProductS
                     <p className="text-gold font-bold font-mono text-base leading-none">
                       {formatCurrency(produto.preco)}
                     </p></button>
-                    {(produto.apresentacoes ?? []).filter((a) => a.ativo).length > 0 && <div className="flex flex-wrap gap-1 mt-2">{produto.apresentacoes!.filter((a) => a.ativo).map((a) => <button key={a.id} disabled={disabled} onClick={() => handleAddProduct(produto, a.id)} className="text-[10px] px-1.5 py-1 rounded border border-gold/20 text-gold disabled:opacity-40">{a.nome}</button>)}</div>}
+                    {(produto.apresentacoes ?? []).filter((a) => a.ativo).length > 0 && <div className="flex flex-wrap gap-1 mt-2">{produto.apresentacoes!.filter((a) => a.ativo).map((a) => <button key={a.id} disabled={disabled} onClick={() => handleAddProduct(produto, a.id)} className="text-[10px] px-1.5 py-1 rounded border border-gold/20 text-gold disabled:opacity-40">{rotuloPrecoApresentacao(a.nome, a.precoCentavos, produto.preco)}</button>)}</div>}
                   </div>
                 </div>
               );
@@ -274,7 +276,7 @@ export function ProductSelector({ comandaId, mutationsEnabled = true }: ProductS
           await handleAddProduct(produto as unknown as ProdutoAPI);
         }}
       />
-      <StockConfirmationModal open={confirmacoes.length > 0} confirmacoes={confirmacoes} nomes={pendente ? { [pendente.id]: pendente.nome } : {}} onDismiss={() => { setConfirmacoes([]); setPendente(null); setApresentacaoPendente(undefined); }} onConfirm={confirmar} pending={addItemMutation.isPending} />
+      <StockConfirmationModal open={confirmacoes.length > 0} confirmacoes={confirmacoes} nomes={pendente ? { [pendente.id]: pendente.nome } : {}} onDismiss={() => { setConfirmacoes([]); setPendente(null); setApresentacaoPendente(undefined); }} onConfirm={confirmar} pending={addItemMutation.isPending} disabled={!mutationsEnabled} />
     </div>
   );
 }

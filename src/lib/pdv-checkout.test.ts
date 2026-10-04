@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { alocarPartesNosItens, criarDivisaoIgual, validarDivisao, validarParcelas, type ParteCheckout } from "./pdv-checkout";
+import { alocarPartesNosItens, criarDivisaoIgual, rotuloPrecoApresentacao, rotuloPublicoComprovante, validarDivisao, validarParcelas, type ParteCheckout } from "./pdv-checkout";
 import { prepararTentativaVenda } from "./sales-request";
 
 const imediato = (id: string, valorCentavos: number): ParteCheckout => ({ id, valorCentavos, destino: { tipo: "imediato", label: "Pagamento" } });
@@ -24,5 +24,13 @@ describe("checkout dividido", () => {
     expect(prepararTentativaVenda(rascunho, tentativa, () => "outra")).toBe(tentativa);
     expect({ ...tentativa.variaveis, confirmacoes: [{ tipo: "abrir_embalagem", produtoId: 1, quantidadeEmbalagens: 1 }] }).toMatchObject({ idempotencyKey: "chave-1" });
     expect(prepararTentativaVenda({ ...rascunho, parcelas: [{ formaPagamento: "pix", valorCentavos: 999 }] }, tentativa, () => "chave-2").variaveis.idempotencyKey).toBe("chave-2");
+  });
+  it("mostra override e fallback antes de escolher a apresentação", () => {
+    expect(rotuloPrecoApresentacao("Caixa", 9000, 10)).toContain("90,00");
+    expect(rotuloPrecoApresentacao("Dose", null, 10)).toContain("padrão");
+  });
+  it("gera rótulo público de comprovante sem IDs internos", () => {
+    const rotulo = rotuloPublicoComprovante("2026-10-02T15:00:00Z");
+    expect(rotulo).toContain("Venda realizada"); expect(rotulo).not.toMatch(/#|idempot/i);
   });
 });
