@@ -212,8 +212,9 @@ function carregarResultado(registro: Consumo, tx: EstoqueTx, pedido: Pedido) {
     const anterior = destinosMap.get(chave);
     destinosMap.set(chave, { tipo: parte.destino === "pagamento_imediato" ? "imediato" : "comanda", label: parte.destinoLabel, valorCentavos: (anterior?.valorCentavos ?? 0) + parte.valorCentavos, saldoRestanteCentavos: parte.saldoRestanteCentavos });
   }
+  const { resultadoFinalSnapshotJson: _snapshotInterno, ...registroPublico } = registro;
   return {
-    ...registro, consumoId: registro.id, total: registro.totalBrutoCentavos / 100, totalFinal: registro.totalFinalCentavos / 100,
+    ...registroPublico, consumoId: registro.id, total: registro.totalBrutoCentavos / 100, totalFinal: registro.totalFinalCentavos / 100,
     descontoValor: registro.descontoCentavos ? registro.descontoCentavos / 100 : null, descontoPercentual: null,
     formaPagamento: parcelas.length === 1 ? parcelas[0].formaPagamento : parcelas.length ? "misto" as const : pedido.pagamentoLegado?.formaPagamento ?? null,
     valorRecebido: recibo?.valorRecebidoDinheiroCentavos == null ? (dinheiroGratuitoLegado === null ? null : dinheiroGratuitoLegado / 100) : recibo.valorRecebidoDinheiroCentavos / 100,
@@ -224,6 +225,35 @@ function carregarResultado(registro: Consumo, tx: EstoqueTx, pedido: Pedido) {
 }
 export type FinalizarConsumoResult = ReturnType<typeof carregarResultado>;
 
+const resultadoSnapshotSchema = z.object({
+  id: positivo,
+  consumoId: positivo,
+  itens: z.array(z.object({}).passthrough()),
+  parcelas: z.array(z.object({}).passthrough()),
+  destinos: z.array(z.object({}).passthrough()),
+  movimentosFisicos: z.array(z.object({}).passthrough()),
+}).passthrough();
+
+function lerResultadoSnapshot(registro: Consumo): FinalizarConsumoResult | null {
+  if (registro.resultadoFinalSnapshotJson === null) return null;
+  try {
+    const validado = resultadoSnapshotSchema.parse(JSON.parse(registro.resultadoFinalSnapshotJson));
+    if (validado.id !== registro.id || validado.consumoId !== registro.id) throw new Error("Snapshot pertence a outro consumo.");
+    return validado as unknown as FinalizarConsumoResult;
+  } catch {
+    throw new ErroVenda("SNAPSHOT_RESULTADO_INVALIDO", "O resultado imutável desta venda está inválido.", 500);
+  }
+}
+
+function congelarResultado(registro: Consumo, resultado: FinalizarConsumoResult, tx: EstoqueTx): FinalizarConsumoResult {
+  let json: string;
+  try { json = JSON.stringify(resultado); }
+  catch { throw new ErroVenda("SNAPSHOT_RESULTADO_INVALIDO", "Não foi possível congelar o resultado final da venda.", 500); }
+  const atualizado = tx.update(consumo).set({ resultadoFinalSnapshotJson: json }).where(eq(consumo.id, registro.id)).returning().get();
+  if (!atualizado?.resultadoFinalSnapshotJson) throw new ErroVenda("SNAPSHOT_RESULTADO_INVALIDO", "O resultado final da venda não foi persistido.", 500);
+  return lerResultadoSnapshot(atualizado)!;
+}
+
 export async function finalizarConsumo(input: FinalizarConsumoInput, conexao: DB = db, agora = new Date()): Promise<FinalizarConsumoResult> {
   const { pedido, requestFingerprint } = normalizar(input);
   // better-sqlite3 exige callback síncrono: nenhum await dentro da transação.
@@ -231,7 +261,7 @@ export async function finalizarConsumo(input: FinalizarConsumoInput, conexao: DB
     const existente = tx.select().from(consumo).where(eq(consumo.idempotencyKey, pedido.idempotencyKey)).get();
     if (existente) {
       if (existente.requestFingerprint !== requestFingerprint) throw new ErroVenda("IDEMPOTENCY_CONFLICT", "Esta chave já foi usada com outros dados de consumo.", 409);
-      return carregarResultado(existente, tx, pedido);
+      return lerResultadoSnapshot(existente) ?? carregarResultado(existente, tx, pedido);
     }
     const caixa = exigirCaixaAberto(tx, agora);
     const cotacao = resolverCotacaoInterna(pedido, tx, agora);
@@ -291,6 +321,6 @@ export async function finalizarConsumo(input: FinalizarConsumoInput, conexao: DB
       const recibo = tx.insert(recebimento).values({ caixaId: caixa.id, consumoId: registro.id, idempotencyKey: `consumo:${pedido.idempotencyKey}`, totalCentavos: imediato, valorRecebidoDinheiroCentavos: dinheiro ? pedido.valorRecebidoDinheiroCentavos : null, trocoCentavos: dinheiro ? pedido.valorRecebidoDinheiroCentavos! - dinheiro : null, status: "confirmado", createdAt: agora }).returning().get();
       tx.insert(recebimentoParcela).values(parcelas.map((p) => ({ ...p, recebimentoId: recibo.id }))).run();
     }
-    return carregarResultado(registro, tx, pedido);
+    return congelarResultado(registro, carregarResultado(registro, tx, pedido), tx);
   }, { behavior: "immediate" });
 }

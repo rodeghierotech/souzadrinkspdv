@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { alocarPartesNosItens, criarDivisaoIgual, rotuloPrecoApresentacao, rotuloPublicoComprovante, validarDivisao, validarParcelas, type ParteCheckout } from "./pdv-checkout";
+import { alocarPartesNosItens, criarDivisaoIgual, escaparHtml, rotuloPrecoApresentacao, rotuloPublicoComprovante, validarDivisao, validarParcelas, type ParteCheckout } from "./pdv-checkout";
 import { prepararTentativaVenda } from "./sales-request";
 
 const imediato = (id: string, valorCentavos: number): ParteCheckout => ({ id, valorCentavos, destino: { tipo: "imediato", label: "Pagamento" } });
@@ -32,5 +32,8 @@ describe("checkout dividido", () => {
   it("gera rótulo público de comprovante sem IDs internos", () => {
     const rotulo = rotuloPublicoComprovante("2026-10-02T15:00:00Z");
     expect(rotulo).toContain("Venda realizada"); expect(rotulo).not.toMatch(/#|idempot/i);
+  });
+  it("escapa todo metacaractere HTML usado na impressão", () => {
+    expect(escaparHtml(`<script data-x="'">& texto</script>`)).toBe("&lt;script data-x=&quot;&#39;&quot;&gt;&amp; texto&lt;/script&gt;");
   });
 });

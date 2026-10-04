@@ -5,6 +5,7 @@ import { createTestDb } from "../../test/create-test-db";
 import { cliente, comanda, comandaLancamento, consumo, consumoItem, consumoItemIngrediente, fichaTecnicaItem, movimentoEstoque, produto, produtoApresentacao, promocao, promocaoProduto, rateio, recebimento, recebimentoParcela } from "../../db/schema";
 import { abrirCaixa, fecharCaixa, obterTotaisCaixa } from "./cash-register-service";
 import { obterSaldos } from "./inventory-service";
+import { receberComanda } from "./command-service";
 import { finalizarConsumo, adaptarVendaLegada, cotarConsumo, type FinalizarConsumoInput } from "./sales-service";
 import { validarCadastroEstoque } from "./catalog-validation";
 
@@ -44,12 +45,48 @@ test("replay idêntico após fechamento e edição de catálogo retorna snapshot
   const f = fixture();
   try {
     const primeiro = await finalizarConsumo(f.input, f.db, agora);
+    assert.ok(f.db.select().from(consumo).get()?.resultadoFinalSnapshotJson);
     const antes = contar(f);
     fecharCaixa(f.caixa.id, 0, undefined, f.db, agora);
     f.db.update(produto).set({ preco: 999, nome: "Outro", ativo: false }).where(eq(produto.id, f.p.id)).run();
     const replay = await finalizarConsumo({ ...f.input, confirmacoes: [] }, f.db, agora);
     assert.deepEqual(replay, primeiro);
     assert.deepEqual(contar(f), antes);
+  } finally { f.close(); }
+});
+
+test("replay usa o comprovante congelado mesmo após renomear, receber e cobrar a comanda", async () => {
+  const f = fixture("sem_controle");
+  try {
+    f.input.itens[0].rateios = [{ destino: "comanda", valorCentavos: 1000, novoCliente: { nome: "Ana" } }];
+    f.input.parcelas = [];
+    const primeiro = await finalizarConsumo(f.input, f.db, agora);
+    const conta = f.db.select().from(comanda).get()!;
+    f.db.update(cliente).set({ nome: "Ana Renomeada" }).run();
+    receberComanda({ comandaId: conta.id, idempotencyKey: "receber-depois", valorCentavos: 400, parcelas: [{ formaPagamento: "pix", valorCentavos: 400 }] }, f.db, agora);
+    f.db.insert(comandaLancamento).values({ comandaId: conta.id, tipo: "debito", valorCentavos: 200, descricao: "Cobrança posterior", origemTipo: "teste", origemId: 99, createdAt: agora }).run();
+    const replay = await finalizarConsumo(f.input, f.db, agora);
+    assert.deepEqual(replay, primeiro);
+    assert.deepEqual(replay.destinos, [{ tipo: "comanda", label: "Ana", valorCentavos: 1000, saldoRestanteCentavos: 1000 }]);
+  } finally { f.close(); }
+});
+
+test("falha ao persistir snapshot reverte toda a venda", async () => {
+  const f = fixture();
+  try {
+    const antes = contar(f);
+    f.sqlite.exec("CREATE TRIGGER falha_snapshot BEFORE UPDATE OF resultado_final_snapshot_json ON consumo BEGIN SELECT RAISE(ABORT, 'falha snapshot'); END;");
+    await assert.rejects(finalizarConsumo(f.input, f.db, agora));
+    assert.deepEqual(contar(f), antes);
+  } finally { f.close(); }
+});
+
+test("snapshot JSON inválido falha explicitamente no replay", async () => {
+  const f = fixture();
+  try {
+    await finalizarConsumo(f.input, f.db, agora);
+    f.db.update(consumo).set({ resultadoFinalSnapshotJson: "{" }).run();
+    await assert.rejects(finalizarConsumo(f.input, f.db, agora), { code: "SNAPSHOT_RESULTADO_INVALIDO" });
   } finally { f.close(); }
 });
 

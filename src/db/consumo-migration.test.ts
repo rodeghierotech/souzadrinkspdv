@@ -26,3 +26,15 @@ test("0005 preserva consumo e apresentação antigos com campos nullable e chave
     assert.throws(() => sqlite.exec("INSERT INTO consumo (caixa_id, idempotency_key, request_fingerprint, total_bruto_centavos, total_final_centavos) VALUES (1, 'novo', 'outro', 1200, 1200);"), /unique|constraint/i);
   } finally { sqlite.close(); }
 });
+
+test("0006 preserva consumos antigos com snapshot final nullable", () => {
+  const sqlite = new Database(":memory:");
+  try {
+    sqlite.pragma("foreign_keys = ON");
+    for (const tag of ["0000_initial", "0001_venda_rapida", "0002_promocoes", "0003_pdv_integrado", "0004_compra_idempotency", "0005_consumo_fingerprint_apresentacao_preco"]) aplicar(sqlite, tag);
+    sqlite.exec("INSERT INTO caixa_sessao (id, data_operacional, fundo_inicial_centavos) VALUES (1, '2026-10-02', 0);");
+    sqlite.exec("INSERT INTO consumo (id, caixa_id, idempotency_key, request_fingerprint, total_bruto_centavos, total_final_centavos) VALUES (1, 1, 'legado', 'hash', 1000, 1000);");
+    aplicar(sqlite, "0006_consumo_resultado_snapshot");
+    assert.deepEqual(sqlite.prepare("SELECT idempotency_key, resultado_final_snapshot_json FROM consumo WHERE id = 1").get(), { idempotency_key: "legado", resultado_final_snapshot_json: null });
+  } finally { sqlite.close(); }
+});

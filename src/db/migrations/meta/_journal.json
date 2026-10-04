@@ -43,6 +43,13 @@
       "when": 1790899202000,
       "tag": "0005_consumo_fingerprint_apresentacao_preco",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1790899203000,
+      "tag": "0006_consumo_resultado_snapshot",
+      "breakpoints": true
     }
   ]
 }

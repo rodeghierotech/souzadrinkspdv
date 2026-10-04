@@ -2,6 +2,7 @@ import {
   useQuery,
   useMutation,
   useQueryClient,
+  type QueryClient,
 } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 import type { ClienteAPI, ComandaAPI } from "@/types";
@@ -17,6 +18,20 @@ export const comandaKeys = {
     [...comandaKeys.all, "list", params] as const,
   detail: (id: number) => [...comandaKeys.all, id] as const,
 };
+
+export type EfeitoMutacaoComanda = "comanda" | "cliente" | "consumo" | "financeiro";
+
+export function chavesInvalidacaoComanda(comandaId: number, efeito: EfeitoMutacaoComanda): readonly (readonly unknown[])[] {
+  const chaves: (readonly unknown[])[] = [comandaKeys.all, comandaKeys.detail(comandaId)];
+  if (efeito === "cliente") chaves.push(["clientes"] as const);
+  if (efeito === "consumo") chaves.push(["estoque", "saldos"] as const, ["estoque", "movimentos"] as const, ["produtos"] as const, ["vendas"] as const, ["financeiro", "resumo"] as const);
+  if (efeito === "financeiro") chaves.push(["caixa", "atual"] as const, ["financeiro", "resumo"] as const);
+  return chaves;
+}
+
+async function invalidarMutacaoComanda(qc: QueryClient, comandaId: number, efeito: EfeitoMutacaoComanda) {
+  await Promise.all(chavesInvalidacaoComanda(comandaId, efeito).map((queryKey) => qc.invalidateQueries({ queryKey })));
+}
 
 export function useComandasAbertas() {
   return useQuery({
@@ -105,9 +120,7 @@ export function useCreateComanda() {
       if (!res.ok) throw new Error(json.error);
       return json.data;
     },
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: comandaKeys.all });
-    },
+    onSuccess: (criada) => invalidarMutacaoComanda(qc, criada.id, "cliente"),
   });
 }
 
@@ -130,10 +143,7 @@ export function useUpdateComanda() {
       if (!res.ok) throw new Error(json.error);
       return json.data;
     },
-    onSuccess: (_, { id }) => {
-      qc.invalidateQueries({ queryKey: comandaKeys.all });
-      qc.invalidateQueries({ queryKey: comandaKeys.detail(id) });
-    },
+    onSuccess: (_, { id }) => invalidarMutacaoComanda(qc, id, "comanda"),
   });
 }
 
@@ -168,10 +178,7 @@ export function useAddItem() {
       concluirTentativaItemComanda(tentativasRef.current, tentativa);
       return json.data;
     },
-    onSuccess: (_, { comandaId }) => {
-      qc.invalidateQueries({ queryKey: comandaKeys.detail(comandaId) });
-      qc.invalidateQueries({ queryKey: comandaKeys.list({ status: "aberta" }) });
-    },
+    onSuccess: (_, { comandaId }) => invalidarMutacaoComanda(qc, comandaId, "consumo"),
   });
 }
 
@@ -184,7 +191,7 @@ export function useReceberComanda() {
       if (!res.ok) throw new Error(json.error);
       return json.data;
     },
-    onSuccess: (_, { comandaId }) => { qc.invalidateQueries({ queryKey: comandaKeys.all }); qc.invalidateQueries({ queryKey: comandaKeys.detail(comandaId) }); },
+    onSuccess: (_, { comandaId }) => invalidarMutacaoComanda(qc, comandaId, "financeiro"),
   });
 }
 
@@ -195,7 +202,7 @@ export function useEstornarRecebimento() {
       const res = await fetch(`${API}/${comandaId}/recebimentos`, { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ recebimentoId }) });
       const json = await res.json(); if (!res.ok) throw new Error(json.error); return json.data;
     },
-    onSuccess: (_, { comandaId }) => { qc.invalidateQueries({ queryKey: comandaKeys.all }); qc.invalidateQueries({ queryKey: comandaKeys.detail(comandaId) }); },
+    onSuccess: (_, { comandaId }) => invalidarMutacaoComanda(qc, comandaId, "financeiro"),
   });
 }
 
@@ -220,10 +227,7 @@ export function useRemoveItem() {
       if (!res.ok) throw new Error(json.error);
       return json.data;
     },
-    onSuccess: (_, { comandaId }) => {
-      qc.invalidateQueries({ queryKey: comandaKeys.detail(comandaId) });
-      qc.invalidateQueries({ queryKey: comandaKeys.list({ status: "aberta" }) });
-    },
+    onSuccess: (_, { comandaId, lancamentoId }) => invalidarMutacaoComanda(qc, comandaId, lancamentoId ? "consumo" : "comanda"),
   });
 }
 
@@ -234,6 +238,6 @@ export function useRemoverCobranca() {
       const res = await fetch(urlRemocaoConsumoComanda(comandaId, lancamentoId), { method: "DELETE" });
       const json = await res.json(); if (!res.ok) throw new Error(json.error); return json.data;
     },
-    onSuccess: (_, { comandaId }) => { qc.invalidateQueries({ queryKey: comandaKeys.all }); qc.invalidateQueries({ queryKey: comandaKeys.detail(comandaId) }); },
+    onSuccess: (_, { comandaId }) => invalidarMutacaoComanda(qc, comandaId, "consumo"),
   });
 }

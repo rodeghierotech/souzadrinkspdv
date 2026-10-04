@@ -9,6 +9,10 @@ export type DestinoCheckout =
 export type ParteCheckout = { id: string; valorCentavos: number; destino: DestinoCheckout };
 export type ParcelaCheckout = { formaPagamento: FormaPagamento; valorCentavos: number };
 
+export function escaparHtml(valor: string) {
+  return valor.replace(/[&<>"']/g, (caractere) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[caractere]!);
+}
+
 export function rotuloPrecoApresentacao(nome: string, precoCentavos: number | null, precoProdutoReais: number) {
   const efetivo = precoCentavos ?? Math.round(precoProdutoReais * 100);
   if (!Number.isSafeInteger(efetivo) || efetivo <= 0) throw new RangeError("Preço efetivo da apresentação inválido.");

@@ -6,7 +6,7 @@ import { formatCurrency } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Printer, X, Wine, CheckCircle } from "lucide-react";
-import { rotuloPublicoComprovante } from "@/lib/pdv-checkout";
+import { escaparHtml, rotuloPublicoComprovante } from "@/lib/pdv-checkout";
 
 interface ReceiptModalProps {
   open: boolean;
@@ -45,6 +45,7 @@ export function ReceiptModal({ open, venda, onClose }: ReceiptModalProps) {
   const handlePrint = () => {
     const printWindow = window.open("", "_blank", "width=420,height=750");
     if (!printWindow) return;
+    const h = (valor: unknown) => escaparHtml(String(valor));
 
     printWindow.document.write(`
 <!DOCTYPE html>
@@ -78,29 +79,29 @@ export function ReceiptModal({ open, venda, onClose }: ReceiptModalProps) {
   </div>
   <div class="divider"></div>
   <div class="row"><span>Comprovante:</span><span class="bold">Venda balcão</span></div>
-  <div class="row"><span>Data/Hora:</span><span>${venda.createdAt ? new Date(venda.createdAt).toLocaleString("pt-BR") : new Date().toLocaleString("pt-BR")}</span></div>
+  <div class="row"><span>Data/Hora:</span><span>${h(venda.createdAt ? new Date(venda.createdAt).toLocaleString("pt-BR") : new Date().toLocaleString("pt-BR"))}</span></div>
   <div class="divider-solid"></div>
   <div class="bold" style="margin-bottom:4px">ITENS</div>
   ${venda.itens.map((item) => `
-  <div class="row"><span>${item.nomeProduto}</span><span>${formatCurrency(item.subtotal)}</span></div>
-  <div class="indent">${item.quantidade}x ${formatCurrency(item.precoUnitario)}</div>
+  <div class="row"><span>${h(item.nomeProduto)}</span><span>${h(formatCurrency(item.subtotal))}</span></div>
+  <div class="indent">${h(item.quantidade)}x ${h(formatCurrency(item.precoUnitario))}</div>
   `).join("")}
   <div class="divider-solid"></div>
-  <div class="row"><span>Subtotal</span><span>${formatCurrency(venda.total)}</span></div>
+  <div class="row"><span>Subtotal</span><span>${h(formatCurrency(venda.total))}</span></div>
   ${temDesconto ? `
-  <div class="row desconto"><span>Desconto (${descontoLabel})</span><span>-${formatCurrency(valorDesconto)}</span></div>
+  <div class="row desconto"><span>Desconto (${h(descontoLabel)})</span><span>-${h(formatCurrency(valorDesconto))}</span></div>
   <div class="divider"></div>
-  <div class="row total-final"><span>TOTAL FINAL</span><span>${formatCurrency(venda.totalFinal ?? venda.total)}</span></div>
+  <div class="row total-final"><span>TOTAL FINAL</span><span>${h(formatCurrency(venda.totalFinal ?? venda.total))}</span></div>
   ` : `
-  <div class="row total"><span>TOTAL</span><span>${formatCurrency(venda.total)}</span></div>
+  <div class="row total"><span>TOTAL</span><span>${h(formatCurrency(venda.total))}</span></div>
   `}
   <div class="divider"></div>
-  <div class="row"><span>Pagamento:</span><span class="bold">${venda.formaPagamento ? (FORMA_LABEL[venda.formaPagamento] ?? venda.formaPagamento) : "Anotado em comanda"}</span></div>
-  ${(venda.parcelas ?? []).map((p) => `<div class="row indent"><span>${FORMA_LABEL[p.formaPagamento] ?? p.formaPagamento}</span><span>${formatCurrency(p.valorCentavos / 100)}</span></div>`).join("")}
-  ${(venda.destinos ?? []).map((p) => `<div class="row"><span>${p.tipo === "imediato" ? "Pago agora" : p.label}</span><span>${formatCurrency(p.valorCentavos / 100)}</span></div>${p.tipo === "comanda" ? `<div class="row indent"><span>Saldo restante</span><span>${formatCurrency((p.saldoRestanteCentavos ?? 0) / 100)}</span></div>` : ""}`).join("")}
+  <div class="row"><span>Pagamento:</span><span class="bold">${h(venda.formaPagamento ? (FORMA_LABEL[venda.formaPagamento] ?? venda.formaPagamento) : "Anotado em comanda")}</span></div>
+  ${(venda.parcelas ?? []).map((p) => `<div class="row indent"><span>${h(FORMA_LABEL[p.formaPagamento] ?? p.formaPagamento)}</span><span>${h(formatCurrency(p.valorCentavos / 100))}</span></div>`).join("")}
+  ${(venda.destinos ?? []).map((p) => `<div class="row"><span>${h(p.tipo === "imediato" ? "Pago agora" : p.label)}</span><span>${h(formatCurrency(p.valorCentavos / 100))}</span></div>${p.tipo === "comanda" ? `<div class="row indent"><span>Saldo restante</span><span>${h(formatCurrency((p.saldoRestanteCentavos ?? 0) / 100))}</span></div>` : ""}`).join("")}
   ${venda.valorRecebido != null ? `
-  <div class="row"><span>Valor recebido:</span><span>${formatCurrency(venda.valorRecebido)}</span></div>
-  <div class="row troco"><span>TROCO:</span><span>${formatCurrency(venda.troco ?? 0)}</span></div>` : ""}
+  <div class="row"><span>Valor recebido:</span><span>${h(formatCurrency(venda.valorRecebido))}</span></div>
+  <div class="row troco"><span>TROCO:</span><span>${h(formatCurrency(venda.troco ?? 0))}</span></div>` : ""}
   <div class="divider-solid"></div>
   <div class="center footer">
     <div>Obrigado pela preferência! 🍺</div>

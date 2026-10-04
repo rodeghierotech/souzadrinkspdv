@@ -277,6 +277,7 @@ export const consumo = sqliteTable("consumo", {
   caixaId: integer("caixa_id").notNull().references(() => caixaSessao.id),
   idempotencyKey: text("idempotency_key").notNull().unique(),
   requestFingerprint: text("request_fingerprint"),
+  resultadoFinalSnapshotJson: text("resultado_final_snapshot_json"),
   status: text("status", { enum: statusConsumo }).notNull().default("concluido"),
   totalBrutoCentavos: integer("total_bruto_centavos").notNull(),
   descontoCentavos: integer("desconto_centavos").notNull().default(0),
