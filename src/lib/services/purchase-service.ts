@@ -1,6 +1,6 @@
 import { eq } from "drizzle-orm";
 import { createHash } from "node:crypto";
-import { compraEstoque, compraEstoqueItem } from "../../db/schema";
+import { compraEstoque, compraEstoqueItem } from "../../db/schema.postgres";
 import { registrarEntrada, type EstoqueTx } from "./inventory-service";
 
 export type CompraInput = {
@@ -33,18 +33,19 @@ function normalizarCompra(input: CompraInput) {
   return { idempotencyKey, data: input.data, custoTotalCentavos: input.custoTotalCentavos, observacao, itens: input.itens, requestFingerprint };
 }
 
-export function registrarCompra(input: CompraInput, tx: EstoqueTx) {
+export async function registrarCompra(input: CompraInput, tx: EstoqueTx) {
   const pedido = normalizarCompra(input);
-  const [existente] = tx.select().from(compraEstoque).where(eq(compraEstoque.idempotencyKey, pedido.idempotencyKey)).limit(1).all();
+  const [existente] = await tx.select().from(compraEstoque).where(eq(compraEstoque.idempotencyKey, pedido.idempotencyKey)).limit(1);
   if (existente) {
     if (existente.requestFingerprint !== pedido.requestFingerprint) throw new ErroConflitoIdempotencia();
-    return { ...existente, itens: tx.select().from(compraEstoqueItem).where(eq(compraEstoqueItem.compraId, existente.id)).all() };
+    return { ...existente, itens: await tx.select().from(compraEstoqueItem).where(eq(compraEstoqueItem.compraId, existente.id)) };
   }
-  const [compra] = tx.insert(compraEstoque).values({ idempotencyKey: pedido.idempotencyKey, requestFingerprint: pedido.requestFingerprint, data: pedido.data, custoTotalCentavos: pedido.custoTotalCentavos, observacao: pedido.observacao }).returning().all();
-  const itens = pedido.itens.map((item) => {
-    const entrada = registrarEntrada({ ...item, tipo: "compra", origemTipo: "compra_estoque", origemId: compra.id }, tx);
-    const [registro] = tx.insert(compraEstoqueItem).values({ compraId: compra.id, produtoId: item.produtoId, apresentacaoId: item.apresentacaoId, quantidade: item.quantidade, quantidadeBase: entrada.quantidadeBase }).returning().all();
-    return registro;
-  });
+  const [compra] = await tx.insert(compraEstoque).values({ idempotencyKey: pedido.idempotencyKey, requestFingerprint: pedido.requestFingerprint, data: pedido.data, custoTotalCentavos: pedido.custoTotalCentavos, observacao: pedido.observacao }).returning();
+  const itens = [];
+  for (const item of pedido.itens) {
+    const entrada = await registrarEntrada({ ...item, tipo: "compra", origemTipo: "compra_estoque", origemId: compra.id }, tx);
+    const [registro] = await tx.insert(compraEstoqueItem).values({ compraId: compra.id, produtoId: item.produtoId, apresentacaoId: item.apresentacaoId, quantidade: item.quantidade, quantidadeBase: entrada.quantidadeBase }).returning();
+    itens.push(registro);
+  }
   return { ...compra, itens };
 }

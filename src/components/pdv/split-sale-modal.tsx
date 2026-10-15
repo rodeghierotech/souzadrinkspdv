@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/input";
 import { PaymentParts } from "./payment-parts";
 import { criarDivisaoIgual, validarDivisao, validarParcelas, type ParcelaCheckout, type ParteCheckout } from "@/lib/pdv-checkout";
 import { formatarCentavos, lerCentavos } from "@/hooks/use-caixa";
+import { gerarUuidSeguro } from "@/lib/browser-safe";
 import type { ComandaAPI } from "@/types";
 import { Plus, Trash2 } from "lucide-react";
 
@@ -38,7 +39,7 @@ export function SplitSaleModal({ open, totalCentavos, comandas, onClose, onSubmi
   useEffect(() => { if (!open) return; setParcelas(imediato ? [{ formaPagamento: "dinheiro", valorCentavos: imediato }] : []); setEntregue(imediato ? (imediato / 100).toFixed(2).replace(".", ",") : ""); }, [imediato, open]);
 
   const atualizarDestino = (indice: number, tipo: string) => setPartes((atuais) => atuais.map((p, i) => i !== indice ? p : {
-    ...p, destino: tipo === "imediato" ? { tipo: "imediato", label: "Pagamento imediato" } : tipo === "novo" ? { tipo: "novo_cliente", label: "Nova comanda", nome: "", telefone: "", referencia: crypto.randomUUID() } : { tipo: "comanda", label: comandas.find((c) => c.id === Number(tipo))?.cliente?.nome || comandas.find((c) => c.id === Number(tipo))?.identificador || "Comanda", comandaId: Number(tipo) }
+    ...p, destino: tipo === "imediato" ? { tipo: "imediato", label: "Pagamento imediato" } : tipo === "novo" ? { tipo: "novo_cliente", label: "Nova comanda", nome: "", telefone: "", referencia: gerarUuidSeguro() } : { tipo: "comanda", label: comandas.find((c) => c.id === Number(tipo))?.cliente?.nome || comandas.find((c) => c.id === Number(tipo))?.identificador || "Comanda", comandaId: Number(tipo) }
   }));
   const concluir = () => { try { validarDivisao(totalCentavos, partes); const temDinheiro = parcelas.some((p) => p.formaPagamento === "dinheiro"); const valorEntregue = temDinheiro ? lerCentavos(entregue) : undefined; validarParcelas(imediato, parcelas, valorEntregue); setErro(null); onSubmit({ partes, parcelas, ...(valorEntregue !== undefined ? { valorRecebidoDinheiroCentavos: valorEntregue } : {}) }); } catch (e) { setErro(e instanceof Error ? e.message : "Confira a divisão."); } };
 
@@ -52,7 +53,7 @@ export function SplitSaleModal({ open, totalCentavos, comandas, onClose, onSubmi
       </select>
       {parte.destino.tipo === "novo_cliente" && <div className="grid sm:grid-cols-2 gap-2"><Input placeholder="Nome obrigatório" value={parte.destino.nome} onChange={(e) => setPartes((a) => a.map((p, i) => i === indice && p.destino.tipo === "novo_cliente" ? { ...p, destino: { ...p.destino, nome: e.target.value, label: e.target.value || "Nova comanda" } } : p))} /><Input placeholder="Telefone (opcional)" value={parte.destino.telefone || ""} onChange={(e) => setPartes((a) => a.map((p, i) => i === indice && p.destino.tipo === "novo_cliente" ? { ...p, destino: { ...p.destino, telefone: e.target.value } } : p))} /></div>}
     </div>)}
-    <Button variant="outline" size="sm" onClick={() => setPartes((a) => [...a, novaParte(`parte-${crypto.randomUUID()}`, 1)])}><Plus className="w-3.5 h-3.5 mr-1" />Adicionar cliente</Button>
+    <Button variant="outline" size="sm" onClick={() => setPartes((a) => [...a, novaParte(`parte-${gerarUuidSeguro()}`, 1)])}><Plus className="w-3.5 h-3.5 mr-1" />Adicionar cliente</Button>
     {imediato > 0 && <PaymentParts totalCentavos={imediato} parcelas={parcelas} onChange={setParcelas} entregue={entregue} onEntregueChange={setEntregue} />}
     {erro && <p role="alert" className="text-sm text-danger">{erro}</p>}</div>
     <DialogFooter><Button variant="outline" onClick={onClose}>Cancelar</Button><Button onClick={concluir} disabled={pending}>Finalizar divisão</Button></DialogFooter>

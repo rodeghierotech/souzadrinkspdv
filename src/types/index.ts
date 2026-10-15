@@ -6,6 +6,7 @@ import type {
   StatusComanda,
   UnidadeApresentacao,
   TipoEstoque,
+  TipoCartao,
   TipoSaldoEstoque,
   TipoMovimentoEstoque,
   DestinoRateio,
@@ -28,11 +29,11 @@ import type {
   CompraEstoque,
   CompraEstoqueItem,
   Despesa,
-} from "@/db/schema";
+} from "@/db/schema.postgres";
 
 export type {
   Produto, Comanda, ComandaItem, Categoria, StatusComanda,
-  UnidadeApresentacao, TipoEstoque, TipoSaldoEstoque, TipoMovimentoEstoque,
+  UnidadeApresentacao, TipoEstoque, TipoCartao, TipoSaldoEstoque, TipoMovimentoEstoque,
   DestinoRateio, StatusCaixa, TipoLancamentoComanda, StatusConsumo, StatusRecebimento,
   Cliente, ProdutoApresentacao, FichaTecnicaItem, MovimentoEstoque, CaixaSessao,
   Consumo, ConsumoItem, ConsumoItemIngrediente, ComandaLancamento, Rateio,
@@ -50,12 +51,14 @@ export interface ProdutoAPI {
   id: number;
   nome: string;
   preco: number;
+  custoCentavos: number | null;
   codigoBarras: string | null;
   categoria: Categoria;
   marca: string | null;
   tipoEstoque: TipoEstoque;
   conteudoEmbalagemMl: number | null;
   volumeDoseMl: number | null;
+  estoqueMinimo: number;
   ativo: boolean;
   createdAt: DateISO;
   updatedAt: DateISO;
@@ -135,12 +138,14 @@ export type ComandaComItens = ComandaAPI;
 export interface ProdutoInput {
   nome: string;
   preco: number;
+  custoCentavos?: number | null;
   codigoBarras?: string;
   categoria: Categoria;
   marca?: string | null;
   tipoEstoque?: TipoEstoque;
   conteudoEmbalagemMl?: number | null;
   volumeDoseMl?: number | null;
+  estoqueMinimo?: number;
   apresentacoes?: { id?: number; nome: string; unidade: UnidadeApresentacao; fatorBase: number; precoCentavos?: number | null; ativo: boolean }[];
 }
 

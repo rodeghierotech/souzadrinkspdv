@@ -146,7 +146,7 @@ export function LoginForm() {
               type="email"
               autoComplete="email"
               className="input-dark w-full pl-9"
-              placeholder="admin@santaadega.com"
+              placeholder="seu-email@exemplo.com"
               value={form.email}
               onChange={field("email")}
               disabled={loading}

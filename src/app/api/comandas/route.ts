@@ -1,11 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
-import { db } from "@/db";
-import { comanda } from "@/db/schema";
+import { obterDbPostgres } from "@/db/postgres";
+import { comanda } from "@/db/schema.postgres";
 import { eq, desc, and, gte, lt, SQL } from "drizzle-orm";
 import { z } from "zod";
 import { auth } from "@/lib/auth";
 import { headers } from "next/headers";
 import { criarClienteEComanda, ErroComanda, obterExtratoComanda, obterItensComanda } from "@/lib/services/command-service";
+import { limiteConsultaComandas } from "@/lib/comandas-list-state";
 
 const comandaSchema = z.object({
   identificador: z.string().min(1, "Identificador é obrigatório"),
@@ -56,7 +57,7 @@ export async function GET(request: NextRequest) {
 
     const { searchParams } = new URL(request.url);
     const status = searchParams.get("status") || "aberta";
-    const limit = Math.min(Number(searchParams.get("limit") || "100"), 200);
+    const limit = limiteConsultaComandas(status, searchParams.get("limit"));
     const dateStr = searchParams.get("date");         // dia exato "YYYY-MM-DD"
     const dataInicio = searchParams.get("dataInicio"); // início do período
     const dataFim = searchParams.get("dataFim");       // fim do período
@@ -88,14 +89,14 @@ export async function GET(request: NextRequest) {
 
     const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
 
-    const rows = await db.select().from(comanda)
+    const consulta = obterDbPostgres().select().from(comanda)
       .where(whereClause)
-      .orderBy(desc(comanda.createdAt))
-      .limit(limit);
-    const comandasComItens = rows.map((conta) => {
-      const extrato = obterExtratoComanda(conta.id);
-      return { ...conta, total: extrato.saldoCentavos / 100, saldoCentavos: extrato.saldoCentavos, cliente: extrato.cliente, lancamentos: extrato.lancamentos, itens: obterItensComanda(conta.id) };
-    });
+      .orderBy(desc(comanda.createdAt));
+    const rows = limit === undefined ? await consulta : await consulta.limit(limit);
+    const comandasComItens = await Promise.all(rows.map(async (conta) => {
+      const extrato = await obterExtratoComanda(conta.id);
+      return { ...conta, total: extrato.saldoCentavos / 100, saldoCentavos: extrato.saldoCentavos, cliente: extrato.cliente, lancamentos: extrato.lancamentos, itens: await obterItensComanda(conta.id) };
+    }));
 
     return NextResponse.json({ data: comandasComItens });
   } catch (error) {
@@ -121,7 +122,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const criada = criarClienteEComanda({ nome: parsed.data.identificador, telefone: parsed.data.telefone, observacao: parsed.data.observacao });
+    const criada = await criarClienteEComanda({ nome: parsed.data.identificador, telefone: parsed.data.telefone, observacao: parsed.data.observacao });
     const nova = criada.comanda;
 
     return NextResponse.json({ data: { ...nova, cliente: criada.cliente, saldoCentavos: 0, lancamentos: [], itens: [] } }, { status: 201 });

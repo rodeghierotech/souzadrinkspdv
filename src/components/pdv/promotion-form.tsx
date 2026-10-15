@@ -19,7 +19,7 @@ import { useCreatePromocao, useUpdatePromocao } from "@/hooks/use-promocoes";
 import type { PromocaoAPI } from "@/hooks/use-promocoes";
 import { toast } from "sonner";
 import { formatCurrency, cn } from "@/lib/utils";
-import { Tag, Percent, DollarSign, Clock, Calendar, Package, AlertCircle } from "lucide-react";
+import { Tag, Percent, DollarSign, Clock, Calendar, Package, AlertCircle, Check } from "lucide-react";
 import { formatDateLocal } from "@/lib/services/promotion-service";
 
 const schema = z.object({
@@ -279,7 +279,7 @@ export function PromotionForm({ open, onClose, promocao }: PromotionFormProps) {
                           "w-4 h-4 rounded border flex items-center justify-center transition-all",
                           selecionado ? "bg-gold border-gold" : "border-border"
                         )}>
-                          {selecionado && <span className="text-background text-[10px] font-bold leading-none">✓</span>}
+                          {selecionado && <Check className="size-3 text-background" aria-label="Produto selecionado" />}
                         </div>
                       </div>
                     </button>

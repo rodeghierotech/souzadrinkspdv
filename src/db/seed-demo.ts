@@ -1,8 +1,8 @@
-import Database from "better-sqlite3";
-import fs from "fs";
-import { drizzle } from "drizzle-orm/better-sqlite3";
-import { migrate } from "drizzle-orm/better-sqlite3/migrator";
-import * as schema from "./schema";
+import { drizzle } from "drizzle-orm/postgres-js";
+import { migrate } from "drizzle-orm/postgres-js/migrator";
+import { loadEnvConfig } from "@next/env";
+import postgres from "postgres";
+import * as schema from "./schema.postgres";
 import {
   caixaSessao,
   cliente,
@@ -25,37 +25,34 @@ import {
   recebimentoParcela,
   venda,
   vendaItem,
-} from "./schema";
-import { resolverBancoDemo, selecionarBancoDemo } from "./seed-safety";
+} from "./schema.postgres";
+import { opcoesClientePostgres } from "./connection-options";
+import { obterClientePostgres } from "./postgres";
+import { obterUrlBancoDemo } from "./seed-safety";
 import { dataOperacional } from "../lib/domain/business-date";
 
-const DEMO_DB = selecionarBancoDemo(process.env.DEMO_DATABASE_URL, process.env.DATABASE_URL);
-const DB_PATH = resolverBancoDemo(DEMO_DB);
+Object.assign(process.env, { NODE_ENV: process.env.NODE_ENV || "test" });
+loadEnvConfig(process.cwd(), false);
 
-process.env.DATABASE_URL = DB_PATH;
+const DEMO_DATABASE_URL = obterUrlBancoDemo(process.env);
+
+// Better Auth é carregado apenas no fim do seed e precisa usar o mesmo banco
+// demonstrativo explícito, nunca a URL de runtime herdada do shell.
+process.env.DATABASE_URL = DEMO_DATABASE_URL;
 process.env.BETTER_AUTH_SECRET =
   process.env.BETTER_AUTH_SECRET || "demo-local-secret-change-me-please-32-chars";
 process.env.BETTER_AUTH_URL = process.env.BETTER_AUTH_URL || "http://localhost:3000";
 process.env.DEMO_DISABLE_SIGNUP = "false";
 
-for (const suffix of ["", "-wal", "-shm"]) {
-  const file = `${DB_PATH}${suffix}`;
-  if (fs.existsSync(file)) {
-    fs.unlinkSync(file);
-  }
-}
-
-const sqlite = new Database(DB_PATH);
-sqlite.pragma("journal_mode = WAL");
-sqlite.pragma("foreign_keys = ON");
-
-const db = drizzle({ client: sqlite, schema });
+const client = postgres(DEMO_DATABASE_URL, { ...opcoesClientePostgres(DEMO_DATABASE_URL), max: 1 });
+const db = drizzle({ client, schema });
+let clienteAutenticacaoFoiAberto = false;
 
 const produtos = [
   { nome: "Cerveja Pilsen 600ml", preco: 9.9, categoria: "cerveja" as const, codigoBarras: "7890000000011", marca: "Adega Demo", tipoEstoque: "unidade" as const, conteudoEmbalagemMl: 600 },
   { nome: "Cerveja Premium 600ml", preco: 13.5, categoria: "cerveja" as const, codigoBarras: "7890000000028" },
   { nome: "Cerveja Long Neck 330ml", preco: 8.0, categoria: "cerveja" as const, codigoBarras: "7890000000035" },
-  { nome: "Copao Tropical", preco: 18.0, categoria: "copao" as const, codigoBarras: null, marca: "Santa Adega", tipoEstoque: "preparado" as const },
+  { nome: "Copao Tropical", preco: 18.0, categoria: "copao" as const, codigoBarras: null, marca: "SOUZA DRINKS", tipoEstoque: "preparado" as const },
   { nome: "Copao Vodka Energetico", preco: 22.0, categoria: "copao" as const, codigoBarras: null },
   { nome: "Copao Gin Citrus", preco: 24.0, categoria: "copao" as const, codigoBarras: null },
   { nome: "Combo Balcao 4 Cervejas", preco: 36.0, categoria: "combo" as const, codigoBarras: null },
@@ -70,7 +67,15 @@ const produtos = [
 
 async function seedDemo() {
   console.log("Preparando banco demo...");
-  migrate(db, { migrationsFolder: "./src/db/migrations" });
+  await migrate(db, { migrationsFolder: "./src/db/migrations-postgres" });
+
+  const tables = await client.unsafe(
+    "select tablename from pg_tables where schemaname = 'public' and tablename <> '__drizzle_migrations'",
+  ) as { tablename: string }[];
+  const identifiers = tables.map(({ tablename }) => `\"${tablename.replaceAll('\"', '\"\"')}\"`);
+  if (identifiers.length) {
+    await client.unsafe(`truncate table ${identifiers.join(", ")} restart identity cascade`);
+  }
 
   const insertedProducts = await db.insert(produto).values(produtos).returning();
 
@@ -232,16 +237,17 @@ async function seedDemo() {
   await db.insert(despesa).values({ descricao: "Gelo e descartáveis", categoria: "operacional", valorCentavos: 2500, data: dataDemo, createdAt: minutosDepois(40) });
 
   const { auth } = await import("../lib/auth");
+  clienteAutenticacaoFoiAberto = true;
   await auth.api.signUpEmail({
     body: {
       name: "Usuario Demo",
-      email: "demo@santaadega.local",
+      email: "demo@souzadrinks.local",
       password: "Demo@123456",
     },
   });
 
-  console.log("Demo pronta em " + DB_PATH);
-  console.log("Login: demo@santaadega.local / Demo@123456");
+  console.log("Demo PostgreSQL pronta.");
+  console.log("Login: demo@souzadrinks.local / Demo@123456");
 }
 
 seedDemo()
@@ -249,4 +255,7 @@ seedDemo()
     console.error(error);
     process.exitCode = 1;
   })
-  .finally(() => sqlite.close());
+  .finally(async () => {
+    await client.end({ timeout: 0 });
+    if (clienteAutenticacaoFoiAberto) await obterClientePostgres().end({ timeout: 0 });
+  });

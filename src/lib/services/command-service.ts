@@ -1,20 +1,20 @@
 import { and, asc, eq } from "drizzle-orm";
-import { db, type DB } from "../../db";
+import { obterDbPostgres, type PostgresDb, type PostgresTransaction } from "../../db/postgres";
 import {
   caixaSessao, cliente, comanda, comandaItem, comandaLancamento, consumo, consumoItem,
-  movimentoEstoque, produto, rateio, recebimento, recebimentoParcela, type FormaPagamento,
-} from "../../db/schema";
+  movimentoEstoque, produto, rateio, recebimento, recebimentoParcela, type FormaPagamento, type TipoCartao,
+} from "../../db/schema.postgres";
 import { exigirCaixaAberto } from "./cash-register-service";
 
-type CommandTx = Parameters<Parameters<DB["transaction"]>[0]>[0];
-type Conexao = DB | CommandTx;
-type ParcelaInput = { formaPagamento: FormaPagamento; valorCentavos: number };
+type CommandTx = PostgresTransaction;
+type Conexao = PostgresDb | CommandTx;
+type ParcelaInput = { formaPagamento: FormaPagamento; tipoCartao?: TipoCartao; valorCentavos: number };
 
 export class ErroComanda extends Error {
   constructor(readonly code: string, message: string, readonly status = 400) { super(message); }
 }
 
-function cx(conexao: Conexao): DB { return conexao as DB; }
+function cx(conexao: Conexao): Conexao { return conexao; }
 function idSeguro(valor: number, campo = "ID") {
   if (!Number.isSafeInteger(valor) || valor <= 0) throw new ErroComanda("VALIDACAO", `${campo} inválido.`);
 }
@@ -30,21 +30,21 @@ function normalizarNome(nome: string) {
   return nome.normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().replace(/\s+/g, " ").toLocaleLowerCase("pt-BR");
 }
 
-export function buscarClientes(termo: string, conexao: Conexao = db) {
+export async function buscarClientes(termo: string, conexao: Conexao = obterDbPostgres()) {
   const busca = normalizarNome(termo);
   if (!busca) return [];
-  return cx(conexao).select().from(cliente).where(eq(cliente.ativo, true)).orderBy(asc(cliente.nome)).all()
+  return (await cx(conexao).select().from(cliente).where(eq(cliente.ativo, true)).orderBy(asc(cliente.nome)))
     .filter((pessoa) => normalizarNome(pessoa.nome).includes(busca));
 }
 
-export function criarClienteEComanda(input: { nome: string; telefone?: string | null; observacao?: string | null }, conexao: DB = db, agora = new Date()) {
+export async function criarClienteEComanda(input: { nome: string; telefone?: string | null; observacao?: string | null }, conexao: PostgresDb = obterDbPostgres(), agora = new Date()) {
   const nome = input.nome?.trim();
   if (!nome) throw new ErroComanda("VALIDACAO", "Nome do cliente é obrigatório.");
-  return conexao.transaction((tx) => {
-    const pessoa = tx.insert(cliente).values({ nome, telefone: input.telefone?.trim() || null, createdAt: agora, updatedAt: agora }).returning().get();
-    const conta = tx.insert(comanda).values({ clienteId: pessoa.id, identificador: nome, observacao: input.observacao?.trim() || null, status: "aberta", total: 0, createdAt: agora }).returning().get();
+  return conexao.transaction(async (tx) => {
+    const [pessoa] = await tx.insert(cliente).values({ nome, telefone: input.telefone?.trim() || null, createdAt: agora, updatedAt: agora }).returning();
+    const [conta] = await tx.insert(comanda).values({ clienteId: pessoa.id, identificador: nome, observacao: input.observacao?.trim() || null, status: "aberta", total: 0, createdAt: agora }).returning();
     return { cliente: pessoa, comanda: conta };
-  }, { behavior: "immediate" });
+  });
 }
 
 function calcularSaldo(lancamentos: { tipo: "debito" | "credito"; valorCentavos: number }[]) {
@@ -56,27 +56,32 @@ function calcularSaldo(lancamentos: { tipo: "debito" | "credito"; valorCentavos:
   return saldo;
 }
 
-export function obterExtratoComanda(comandaId: number, conexao: Conexao = db) {
+export async function obterExtratoComanda(comandaId: number, conexao: Conexao = obterDbPostgres()) {
   idSeguro(comandaId, "Comanda");
   const database = cx(conexao);
-  const conta = database.select().from(comanda).where(eq(comanda.id, comandaId)).get();
+  const [conta] = await database.select().from(comanda).where(eq(comanda.id, comandaId)).limit(1);
   if (!conta) throw new ErroComanda("COMANDA_NAO_ENCONTRADA", "Comanda não encontrada.", 404);
-  const pessoa = conta.clienteId ? database.select().from(cliente).where(eq(cliente.id, conta.clienteId)).get() ?? null : null;
-  const lancamentos = database.select().from(comandaLancamento).where(eq(comandaLancamento.comandaId, conta.id)).orderBy(asc(comandaLancamento.id)).all();
+  const [pessoa] = conta.clienteId ? await database.select().from(cliente).where(eq(cliente.id, conta.clienteId)).limit(1) : [];
+  const lancamentos = await database.select().from(comandaLancamento).where(eq(comandaLancamento.comandaId, conta.id)).orderBy(asc(comandaLancamento.id));
   return { comanda: conta, cliente: pessoa, lancamentos, saldoCentavos: calcularSaldo(lancamentos) };
 }
 
-export function obterItensComanda(comandaId: number, conexao: Conexao = db) {
+export async function obterItensComanda(comandaId: number, conexao: Conexao = obterDbPostgres()) {
   idSeguro(comandaId, "Comanda");
   const database = cx(conexao);
-  const legados = database.select({ item: comandaItem, produto }).from(comandaItem)
-    .innerJoin(produto, eq(produto.id, comandaItem.produtoId)).where(eq(comandaItem.comandaId, comandaId)).all()
+  const legados = (await database.select({ item: comandaItem, produto }).from(comandaItem)
+    .innerJoin(produto, eq(produto.id, comandaItem.produtoId)).where(eq(comandaItem.comandaId, comandaId)))
     .map(({ item, produto: cadastro }) => ({ ...item, apresentacaoId: null, produto: cadastro, origem: "legado" as const, lancamentoId: null, consumoId: null, acao: { tipo: "item_legado" as const, itemId: item.id } }));
-  const linhasNovas = database.select({ parte: rateio, item: consumoItem, produto }).from(rateio)
+  const linhasCandidatas = await database.select({ parte: rateio, item: consumoItem, produto }).from(rateio)
     .innerJoin(consumoItem, eq(consumoItem.id, rateio.consumoItemId))
     .innerJoin(produto, eq(produto.id, consumoItem.produtoId))
-    .where(and(eq(rateio.destino, "comanda"), eq(rateio.comandaId, comandaId))).all()
-    .filter(({ parte }) => parte.comandaLancamentoId && !database.select().from(comandaLancamento).where(eq(comandaLancamento.estornaLancamentoId, parte.comandaLancamentoId)).get());
+    .where(and(eq(rateio.destino, "comanda"), eq(rateio.comandaId, comandaId)));
+  const linhasNovas = [] as typeof linhasCandidatas;
+  for (const linha of linhasCandidatas) {
+    if (!linha.parte.comandaLancamentoId) continue;
+    const [estorno] = await database.select().from(comandaLancamento).where(eq(comandaLancamento.estornaLancamentoId, linha.parte.comandaLancamentoId)).limit(1);
+    if (!estorno) linhasNovas.push(linha);
+  }
   const agrupados = new Map<number, (typeof linhasNovas)[number] & { subtotalCentavos: number }>();
   for (const linha of linhasNovas) {
     const anterior = agrupados.get(linha.item.id);
@@ -97,11 +102,11 @@ export function obterItensComanda(comandaId: number, conexao: Conexao = db) {
   return [...legados, ...novos].sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
 }
 
-export function removerItemLegado(comandaId: number, itemId: number, removeAll: boolean, conexao: DB = db, agora = new Date()) {
+export async function removerItemLegado(comandaId: number, itemId: number, removeAll: boolean, conexao: PostgresDb = obterDbPostgres(), agora = new Date()) {
   idSeguro(comandaId, "Comanda"); idSeguro(itemId, "Item");
-  return conexao.transaction((tx) => {
-    exigirCaixaAberto(tx, agora);
-    const item = tx.select().from(comandaItem).where(and(eq(comandaItem.id, itemId), eq(comandaItem.comandaId, comandaId))).get();
+  return conexao.transaction(async (tx) => {
+    await exigirCaixaAberto(tx, agora);
+    const [item] = await tx.select().from(comandaItem).where(and(eq(comandaItem.id, itemId), eq(comandaItem.comandaId, comandaId))).limit(1);
     if (!item) throw new ErroComanda("ITEM_NAO_ENCONTRADO", "Item legado não encontrado nesta comanda.", 404);
     if (!Number.isSafeInteger(item.quantidade) || item.quantidade <= 0) throw new ErroComanda("VALOR_INVALIDO", "Quantidade legada inválida.", 409);
     let atualizado = null;
@@ -110,20 +115,21 @@ export function removerItemLegado(comandaId: number, itemId: number, removeAll: 
       centavosPositivos(precoCentavos, "Preço legado");
       const subtotalCentavos = precoCentavos * (item.quantidade - 1);
       if (!Number.isSafeInteger(subtotalCentavos)) throw new ErroComanda("VALOR_INVALIDO", "Subtotal legado excede inteiro seguro.");
-      atualizado = tx.update(comandaItem).set({ quantidade: item.quantidade - 1, subtotal: subtotalCentavos / 100 }).where(eq(comandaItem.id, item.id)).returning().get();
+      [atualizado] = await tx.update(comandaItem).set({ quantidade: item.quantidade - 1, subtotal: subtotalCentavos / 100 }).where(eq(comandaItem.id, item.id)).returning();
     } else {
-      tx.delete(comandaItem).where(eq(comandaItem.id, item.id)).run();
+      await tx.delete(comandaItem).where(eq(comandaItem.id, item.id));
     }
-    const saldoCentavos = obterExtratoComanda(comandaId, tx).saldoCentavos;
-    tx.update(comanda).set({ total: saldoCentavos / 100 }).where(eq(comanda.id, comandaId)).run();
+    const saldoCentavos = (await obterExtratoComanda(comandaId, tx)).saldoCentavos;
+    await tx.update(comanda).set({ total: saldoCentavos / 100 }).where(eq(comanda.id, comandaId));
     return { item: atualizado, total: saldoCentavos / 100, saldoCentavos };
-  }, { behavior: "immediate" });
+  });
 }
 
-function sincronizarComanda(comandaId: number, saldoCentavos: number, tx: CommandTx, agora: Date, fecharQuandoZerar = false) {
+async function sincronizarComanda(comandaId: number, saldoCentavos: number, tx: CommandTx, agora: Date, fecharQuandoZerar = false) {
   if (saldoCentavos < 0) throw new ErroComanda("SALDO_CREDOR", "A operação deixaria a comanda com saldo credor. Estorne recebimentos primeiro.", 409);
   const status = fecharQuandoZerar && saldoCentavos === 0 ? "fechada" as const : "aberta" as const;
-  return tx.update(comanda).set({ total: saldoCentavos / 100, status, fechadaAt: status === "fechada" ? agora : null }).where(eq(comanda.id, comandaId)).returning().get();
+  const [conta] = await tx.update(comanda).set({ total: saldoCentavos / 100, status, fechadaAt: status === "fechada" ? agora : null }).where(eq(comanda.id, comandaId)).returning();
+  return conta;
 }
 
 export type ReceberComandaInput = {
@@ -134,90 +140,93 @@ export type ReceberComandaInput = {
   valorRecebidoDinheiroCentavos?: number;
 };
 
-export function receberComanda(input: ReceberComandaInput, conexao: DB = db, agora = new Date()) {
+export async function receberComanda(input: ReceberComandaInput, conexao: PostgresDb = obterDbPostgres(), agora = new Date()) {
   idSeguro(input.comandaId, "Comanda");
   centavosPositivos(input.valorCentavos);
   if (!input.idempotencyKey?.trim()) throw new ErroComanda("VALIDACAO", "Chave de idempotência é obrigatória.");
   if (!input.parcelas.length) throw new ErroComanda("PAGAMENTO_INVALIDO", "Informe ao menos uma parcela.");
   let somaParcelas = 0;
-  for (const parcela of input.parcelas) { centavosPositivos(parcela.valorCentavos, "Parcela"); somaParcelas = somarSeguro(somaParcelas, parcela.valorCentavos); }
+  for (const parcela of input.parcelas) {
+    centavosPositivos(parcela.valorCentavos, "Parcela");
+    if (parcela.formaPagamento === "cartao" && !parcela.tipoCartao) throw new ErroComanda("PAGAMENTO_INVALIDO", "Escolha débito ou crédito para o cartão.");
+    if (parcela.formaPagamento !== "cartao" && parcela.tipoCartao) throw new ErroComanda("PAGAMENTO_INVALIDO", "Modalidade de cartão inválida para esta forma de pagamento.");
+    somaParcelas = somarSeguro(somaParcelas, parcela.valorCentavos);
+  }
   if (somaParcelas !== input.valorCentavos) throw new ErroComanda("PAGAMENTO_INVALIDO", "As parcelas devem somar exatamente o valor recebido.");
   const dinheiro = input.parcelas.filter((p) => p.formaPagamento === "dinheiro").reduce((total, p) => somarSeguro(total, p.valorCentavos), 0);
   if (dinheiro && (!Number.isSafeInteger(input.valorRecebidoDinheiroCentavos) || input.valorRecebidoDinheiroCentavos! < dinheiro)) throw new ErroComanda("PAGAMENTO_INVALIDO", "Valor entregue em dinheiro é insuficiente.");
   if (!dinheiro && input.valorRecebidoDinheiroCentavos !== undefined) throw new ErroComanda("PAGAMENTO_INVALIDO", "Valor entregue exige parcela em dinheiro.");
-  return conexao.transaction((tx) => {
-    const repetido = tx.select().from(recebimento).where(eq(recebimento.idempotencyKey, input.idempotencyKey.trim())).get();
+  return conexao.transaction(async (tx) => {
+    const [repetido] = await tx.select().from(recebimento).where(eq(recebimento.idempotencyKey, input.idempotencyKey.trim())).limit(1);
     if (repetido) {
-      const partes = tx.select().from(recebimentoParcela).where(eq(recebimentoParcela.recebimentoId, repetido.id)).orderBy(asc(recebimentoParcela.id)).all();
+      const partes = await tx.select().from(recebimentoParcela).where(eq(recebimentoParcela.recebimentoId, repetido.id)).orderBy(asc(recebimentoParcela.id));
       const mesma = repetido.comandaId === input.comandaId && repetido.totalCentavos === input.valorCentavos
         && repetido.valorRecebidoDinheiroCentavos === (dinheiro ? input.valorRecebidoDinheiroCentavos! : null)
-        && JSON.stringify(partes.map(({ formaPagamento, valorCentavos }) => ({ formaPagamento, valorCentavos }))) === JSON.stringify(input.parcelas);
+        && JSON.stringify(partes.map(({ formaPagamento, tipoCartao, valorCentavos }) => ({ formaPagamento, tipoCartao, valorCentavos }))) === JSON.stringify(input.parcelas);
       if (!mesma) throw new ErroComanda("IDEMPOTENCY_CONFLICT", "Esta chave já foi usada com outro recebimento.", 409);
-      const extrato = obterExtratoComanda(input.comandaId, tx);
+      const extrato = await obterExtratoComanda(input.comandaId, tx);
       return { ...extrato, recebimento: repetido, parcelas: partes };
     }
-    const extrato = obterExtratoComanda(input.comandaId, tx);
+    const extrato = await obterExtratoComanda(input.comandaId, tx);
     if (extrato.comanda.status !== "aberta") throw new ErroComanda("COMANDA_INVALIDA", "A comanda não está aberta.", 409);
     if (input.valorCentavos > extrato.saldoCentavos) throw new ErroComanda("PAGAMENTO_MAIOR_QUE_SALDO", "Recebimento maior que o saldo da comanda.", 409);
-    const caixa = exigirCaixaAberto(tx, agora);
-    const recibo = tx.insert(recebimento).values({ caixaId: caixa.id, comandaId: input.comandaId, idempotencyKey: input.idempotencyKey.trim(), totalCentavos: input.valorCentavos, valorRecebidoDinheiroCentavos: dinheiro ? input.valorRecebidoDinheiroCentavos : null, trocoCentavos: dinheiro ? input.valorRecebidoDinheiroCentavos! - dinheiro : null, status: "confirmado", createdAt: agora }).returning().get();
-    const parcelas = tx.insert(recebimentoParcela).values(input.parcelas.map((p) => ({ recebimentoId: recibo.id, ...p }))).returning().all();
-    tx.insert(comandaLancamento).values({ comandaId: input.comandaId, tipo: "credito", valorCentavos: input.valorCentavos, descricao: "Recebimento", origemTipo: "recebimento", origemId: recibo.id, createdAt: agora }).run();
+    const caixa = await exigirCaixaAberto(tx, agora);
+    const [recibo] = await tx.insert(recebimento).values({ caixaId: caixa.id, comandaId: input.comandaId, idempotencyKey: input.idempotencyKey.trim(), totalCentavos: input.valorCentavos, valorRecebidoDinheiroCentavos: dinheiro ? input.valorRecebidoDinheiroCentavos : null, trocoCentavos: dinheiro ? input.valorRecebidoDinheiroCentavos! - dinheiro : null, status: "confirmado", createdAt: agora }).returning();
+    const parcelas = await tx.insert(recebimentoParcela).values(input.parcelas.map((p) => ({ recebimentoId: recibo.id, ...p }))).returning();
+    await tx.insert(comandaLancamento).values({ comandaId: input.comandaId, tipo: "credito", valorCentavos: input.valorCentavos, descricao: "Recebimento", origemTipo: "recebimento", origemId: recibo.id, createdAt: agora });
     const saldoCentavos = extrato.saldoCentavos - input.valorCentavos;
-    const conta = sincronizarComanda(input.comandaId, saldoCentavos, tx, agora, true);
-    return { comanda: conta, cliente: extrato.cliente, lancamentos: obterExtratoComanda(input.comandaId, tx).lancamentos, saldoCentavos, recebimento: recibo, parcelas };
-  }, { behavior: "immediate" });
+    const conta = await sincronizarComanda(input.comandaId, saldoCentavos, tx, agora, true);
+    return { comanda: conta, cliente: extrato.cliente, lancamentos: (await obterExtratoComanda(input.comandaId, tx)).lancamentos, saldoCentavos, recebimento: recibo, parcelas };
+  });
 }
 
-export function estornarRecebimento(comandaId: number, recebimentoId: number, conexao: DB = db, agora = new Date()) {
+export async function estornarRecebimento(comandaId: number, recebimentoId: number, conexao: PostgresDb = obterDbPostgres(), agora = new Date()) {
   idSeguro(comandaId, "Comanda"); idSeguro(recebimentoId, "Recebimento");
-  return conexao.transaction((tx) => {
+  return conexao.transaction(async (tx) => {
     // O gate atual impede qualquer mutação financeira sem caixa aberto. A
     // validação da sessão original abaixo continua sendo a regra do estorno.
-    exigirCaixaAberto(tx, agora);
-    const recibo = tx.select().from(recebimento).where(and(eq(recebimento.id, recebimentoId), eq(recebimento.comandaId, comandaId))).get();
+    await exigirCaixaAberto(tx, agora);
+    const [recibo] = await tx.select().from(recebimento).where(and(eq(recebimento.id, recebimentoId), eq(recebimento.comandaId, comandaId))).limit(1);
     if (!recibo) throw new ErroComanda("RECEBIMENTO_NAO_ENCONTRADO", "Recebimento não encontrado.", 404);
-    if (recibo.status === "estornado") return { ...obterExtratoComanda(comandaId, tx), recebimento: recibo };
-    const caixa = tx.select().from(caixaSessao).where(eq(caixaSessao.id, recibo.caixaId)).get();
+    if (recibo.status === "estornado") return { ...(await obterExtratoComanda(comandaId, tx)), recebimento: recibo };
+    const [caixa] = await tx.select().from(caixaSessao).where(eq(caixaSessao.id, recibo.caixaId)).limit(1);
     if (!caixa || caixa.status !== "aberto") throw new ErroComanda("CAIXA_FECHADO", "Não é possível estornar um recebimento depois do fechamento do caixa.", 409);
-    const credito = tx.select().from(comandaLancamento).where(and(eq(comandaLancamento.comandaId, comandaId), eq(comandaLancamento.origemTipo, "recebimento"), eq(comandaLancamento.origemId, recibo.id))).get();
+    const [credito] = await tx.select().from(comandaLancamento).where(and(eq(comandaLancamento.comandaId, comandaId), eq(comandaLancamento.origemTipo, "recebimento"), eq(comandaLancamento.origemId, recibo.id))).limit(1);
     if (!credito) throw new ErroComanda("INTEGRIDADE", "Crédito do recebimento não encontrado.", 409);
-    const jaEstornado = tx.select().from(comandaLancamento).where(eq(comandaLancamento.estornaLancamentoId, credito.id)).get();
-    if (!jaEstornado) tx.insert(comandaLancamento).values({ comandaId, tipo: "debito", valorCentavos: credito.valorCentavos, descricao: "Estorno de recebimento", origemTipo: "estorno_recebimento", origemId: recibo.id, estornaLancamentoId: credito.id, createdAt: agora }).run();
-    tx.update(recebimento).set({ status: "estornado", estornadoAt: agora }).where(eq(recebimento.id, recibo.id)).run();
-    const saldoCentavos = obterExtratoComanda(comandaId, tx).saldoCentavos;
-    const conta = sincronizarComanda(comandaId, saldoCentavos, tx, agora);
-    return { ...obterExtratoComanda(comandaId, tx), comanda: conta, recebimento: { ...recibo, status: "estornado" as const, estornadoAt: agora } };
-  }, { behavior: "immediate" });
+    const [jaEstornado] = await tx.select().from(comandaLancamento).where(eq(comandaLancamento.estornaLancamentoId, credito.id)).limit(1);
+    if (!jaEstornado) await tx.insert(comandaLancamento).values({ comandaId, tipo: "debito", valorCentavos: credito.valorCentavos, descricao: "Estorno de recebimento", origemTipo: "estorno_recebimento", origemId: recibo.id, estornaLancamentoId: credito.id, createdAt: agora });
+    await tx.update(recebimento).set({ status: "estornado", estornadoAt: agora }).where(eq(recebimento.id, recibo.id));
+    const saldoCentavos = (await obterExtratoComanda(comandaId, tx)).saldoCentavos;
+    const conta = await sincronizarComanda(comandaId, saldoCentavos, tx, agora);
+    return { ...(await obterExtratoComanda(comandaId, tx)), comanda: conta, recebimento: { ...recibo, status: "estornado" as const, estornadoAt: agora } };
+  });
 }
 
-export function removerCobranca(comandaId: number, lancamentoId: number, conexao: DB = db, agora = new Date()) {
-  idSeguro(comandaId, "Comanda"); idSeguro(lancamentoId, "Lançamento");
-  return conexao.transaction((tx) => {
-    exigirCaixaAberto(tx, agora);
-    const debito = tx.select().from(comandaLancamento).where(and(eq(comandaLancamento.id, lancamentoId), eq(comandaLancamento.comandaId, comandaId))).get();
+async function estornarCobrancaNaTransacao(comandaId: number, lancamentoId: number, tx: CommandTx, agora: Date) {
+    const [debito] = await tx.select().from(comandaLancamento).where(and(eq(comandaLancamento.id, lancamentoId), eq(comandaLancamento.comandaId, comandaId))).limit(1);
     if (!debito || debito.tipo !== "debito" || debito.origemTipo !== "consumo" || !debito.origemId) throw new ErroComanda("COBRANCA_INVALIDA", "Cobrança de consumo não encontrada.", 404);
-    const reversao = tx.select().from(comandaLancamento).where(eq(comandaLancamento.estornaLancamentoId, debito.id)).get();
+    const [reversao] = await tx.select().from(comandaLancamento).where(eq(comandaLancamento.estornaLancamentoId, debito.id)).limit(1);
     if (reversao) {
-      const registro = tx.select().from(consumo).where(eq(consumo.id, debito.origemId)).get();
-      const debitosOriginais = tx.select().from(comandaLancamento).where(and(eq(comandaLancamento.origemTipo, "consumo"), eq(comandaLancamento.origemId, debito.origemId))).all();
-      const movimentosOriginais = tx.select().from(movimentoEstoque).where(and(eq(movimentoEstoque.origemTipo, "consumo"), eq(movimentoEstoque.origemId, debito.origemId))).all();
-      const financeiroCompleto = debitosOriginais.every((item) => tx.select().from(comandaLancamento).where(eq(comandaLancamento.estornaLancamentoId, item.id)).get());
-      const estoqueCompleto = movimentosOriginais.every((item) => tx.select().from(movimentoEstoque).where(eq(movimentoEstoque.movimentoEstornadoId, item.id)).get());
+      const [registro] = await tx.select().from(consumo).where(eq(consumo.id, debito.origemId)).limit(1);
+      const debitosOriginais = await tx.select().from(comandaLancamento).where(and(eq(comandaLancamento.origemTipo, "consumo"), eq(comandaLancamento.origemId, debito.origemId)));
+      const movimentosOriginais = await tx.select().from(movimentoEstoque).where(and(eq(movimentoEstoque.origemTipo, "consumo"), eq(movimentoEstoque.origemId, debito.origemId)));
+      const financeiroCompleto = (await Promise.all(debitosOriginais.map(async (item) => (await tx.select().from(comandaLancamento).where(eq(comandaLancamento.estornaLancamentoId, item.id)).limit(1)).length > 0))).every(Boolean);
+      const estoqueCompleto = (await Promise.all(movimentosOriginais.map(async (item) => (await tx.select().from(movimentoEstoque).where(eq(movimentoEstoque.movimentoEstornadoId, item.id)).limit(1)).length > 0))).every(Boolean);
       if (registro?.status !== "estornado" || !financeiroCompleto || !estoqueCompleto) throw new ErroComanda("INTEGRIDADE", "A cobrança possui estorno parcial inconsistente.", 409);
       return obterExtratoComanda(comandaId, tx);
     }
-    const extrato = obterExtratoComanda(comandaId, tx);
+    const extrato = await obterExtratoComanda(comandaId, tx);
     if (extrato.saldoCentavos - debito.valorCentavos < 0) throw new ErroComanda("ESTORNE_RECEBIMENTOS", "Estorne recebimentos antes de remover esta cobrança.", 409);
-    const registro = tx.select().from(consumo).where(eq(consumo.id, debito.origemId)).get();
+    const [registro] = await tx.select().from(consumo).where(eq(consumo.id, debito.origemId)).limit(1);
     if (!registro || registro.status !== "concluido") throw new ErroComanda("CONSUMO_INVALIDO", "Consumo concluído não encontrado.", 409);
-    const partes = tx.select({ parte: rateio }).from(rateio).innerJoin(consumoItem, eq(consumoItem.id, rateio.consumoItemId)).where(eq(consumoItem.consumoId, registro.id)).all().map((linha) => linha.parte);
+    const partes = (await tx.select({ parte: rateio }).from(rateio).innerJoin(consumoItem, eq(consumoItem.id, rateio.consumoItemId)).where(eq(consumoItem.consumoId, registro.id))).map((linha) => linha.parte);
     if (!partes.length || partes.some((parte) => !Number.isSafeInteger(parte.valorCentavos) || parte.valorCentavos <= 0 || parte.destino !== "comanda" || parte.comandaId !== comandaId || !parte.comandaLancamentoId)) {
       throw new ErroComanda("CONSUMO_COMPARTILHADO", "Este consumo possui rateio compartilhado ou ambíguo e não pode ser removido por uma única comanda.", 409);
     }
-    const todosDebitos = tx.select().from(comandaLancamento).where(and(eq(comandaLancamento.origemTipo, "consumo"), eq(comandaLancamento.origemId, registro.id))).all();
-    const ativos = todosDebitos.filter((item) => !tx.select().from(comandaLancamento).where(eq(comandaLancamento.estornaLancamentoId, item.id)).get());
-    const pagamentoImediato = tx.select().from(recebimento).where(and(eq(recebimento.consumoId, debito.origemId), eq(recebimento.status, "confirmado"))).get();
+    const todosDebitos = await tx.select().from(comandaLancamento).where(and(eq(comandaLancamento.origemTipo, "consumo"), eq(comandaLancamento.origemId, registro.id)));
+    const ativos = [] as typeof todosDebitos;
+    for (const item of todosDebitos) { const [estorno] = await tx.select().from(comandaLancamento).where(eq(comandaLancamento.estornaLancamentoId, item.id)).limit(1); if (!estorno) ativos.push(item); }
+    const [pagamentoImediato] = await tx.select().from(recebimento).where(and(eq(recebimento.consumoId, debito.origemId), eq(recebimento.status, "confirmado"))).limit(1);
     const somarValores = (valores: number[]) => valores.reduce((total, valor) => somarSeguro(total, valor), 0);
     const idsRateio = [...partes.map((parte) => parte.comandaLancamentoId!)].sort((a, b) => a - b);
     const idsAtivos = [...ativos.map((item) => item.id)].sort((a, b) => a - b);
@@ -229,29 +238,48 @@ export function removerCobranca(comandaId: number, lancamentoId: number, conexao
     }
     const saldoApos = extrato.saldoCentavos - registro.totalFinalCentavos;
     if (saldoApos < 0) throw new ErroComanda("ESTORNE_RECEBIMENTOS", "Estorne recebimentos antes de remover este consumo.", 409);
-    const movimentos = tx.select().from(movimentoEstoque).where(and(eq(movimentoEstoque.origemTipo, "consumo"), eq(movimentoEstoque.origemId, debito.origemId))).all();
+    const movimentos = await tx.select().from(movimentoEstoque).where(and(eq(movimentoEstoque.origemTipo, "consumo"), eq(movimentoEstoque.origemId, debito.origemId)));
     for (const movimento of movimentos) {
-      if (tx.select().from(movimentoEstoque).where(eq(movimentoEstoque.movimentoEstornadoId, movimento.id)).get()) throw new ErroComanda("INTEGRIDADE", "O estoque desta cobrança já possui estorno sem reversão financeira correspondente.", 409);
+      const [estorno] = await tx.select().from(movimentoEstoque).where(eq(movimentoEstoque.movimentoEstornadoId, movimento.id)).limit(1);
+      if (estorno) throw new ErroComanda("INTEGRIDADE", "O estoque desta cobrança já possui estorno sem reversão financeira correspondente.", 409);
       const quantidadeBase = -movimento.quantidadeBase;
       if (!Number.isSafeInteger(quantidadeBase) || quantidadeBase === 0) throw new ErroComanda("VALOR_INVALIDO", "Movimento de estoque inválido.");
-      tx.insert(movimentoEstoque).values({ produtoId: movimento.produtoId, tipoSaldo: movimento.tipoSaldo, quantidadeBase, tipoMovimento: "estorno", origemTipo: "consumo_estorno", origemId: debito.origemId, movimentoEstornadoId: movimento.id, observacao: `Estorno da cobrança ${debito.id}`, createdAt: agora }).run();
+      await tx.insert(movimentoEstoque).values({ produtoId: movimento.produtoId, tipoSaldo: movimento.tipoSaldo, quantidadeBase, tipoMovimento: "estorno", origemTipo: "consumo_estorno", origemId: debito.origemId, movimentoEstornadoId: movimento.id, observacao: `Estorno da cobrança ${debito.id}`, createdAt: agora });
     }
-    for (const item of ativos) tx.insert(comandaLancamento).values({ comandaId, tipo: "credito", valorCentavos: item.valorCentavos, descricao: `Estorno: ${item.descricao}`, origemTipo: "estorno_consumo", origemId: registro.id, estornaLancamentoId: item.id, createdAt: agora }).run();
-    tx.update(consumo).set({ status: "estornado", estornadoAt: agora }).where(eq(consumo.id, debito.origemId)).run();
-    sincronizarComanda(comandaId, saldoApos, tx, agora);
+    for (const item of ativos) await tx.insert(comandaLancamento).values({ comandaId, tipo: "credito", valorCentavos: item.valorCentavos, descricao: `Estorno: ${item.descricao}`, origemTipo: "estorno_consumo", origemId: registro.id, estornaLancamentoId: item.id, createdAt: agora });
+    await tx.update(consumo).set({ status: "estornado", estornadoAt: agora }).where(eq(consumo.id, debito.origemId));
+    await sincronizarComanda(comandaId, saldoApos, tx, agora);
     return obterExtratoComanda(comandaId, tx);
-  }, { behavior: "immediate" });
 }
 
-export function cancelarComanda(comandaId: number, conexao: DB = db, agora = new Date()) {
+export async function removerCobranca(comandaId: number, lancamentoId: number, conexao: PostgresDb = obterDbPostgres(), agora = new Date()) {
+  idSeguro(comandaId, "Comanda"); idSeguro(lancamentoId, "Lançamento");
+  return conexao.transaction(async (tx) => {
+    await exigirCaixaAberto(tx, agora);
+    return estornarCobrancaNaTransacao(comandaId, lancamentoId, tx, agora);
+  });
+}
+
+export async function cancelarComanda(comandaId: number, conexao: PostgresDb = obterDbPostgres(), agora = new Date()) {
   idSeguro(comandaId, "Comanda");
-  return conexao.transaction((tx) => {
-    exigirCaixaAberto(tx, agora);
-    const extrato = obterExtratoComanda(comandaId, tx);
-    if (extrato.saldoCentavos !== 0) throw new ErroComanda("SALDO_PENDENTE", "A comanda só pode ser cancelada com saldo zero.", 409);
-    const ativas = extrato.lancamentos.filter((item) => !item.estornaLancamentoId && !extrato.lancamentos.some((outro) => outro.estornaLancamentoId === item.id));
-    if (ativas.length) throw new ErroComanda("HISTORICO_ATIVO", "Reverta cobranças e recebimentos antes de cancelar.", 409);
-    const conta = tx.update(comanda).set({ status: "cancelada", total: 0, fechadaAt: agora }).where(eq(comanda.id, comandaId)).returning().get();
-    return { ...extrato, comanda: conta };
-  }, { behavior: "immediate" });
+  return conexao.transaction(async (tx) => {
+    await exigirCaixaAberto(tx, agora);
+    const extratoInicial = await obterExtratoComanda(comandaId, tx);
+    if (extratoInicial.comanda.status !== "aberta") throw new ErroComanda("COMANDA_INVALIDA", "Somente comandas abertas podem ser canceladas.", 409);
+    const recebimentosAtivos = await tx.select().from(recebimento).where(and(eq(recebimento.comandaId, comandaId), eq(recebimento.status, "confirmado")));
+    if (recebimentosAtivos.length) throw new ErroComanda("RECEBIMENTO_ATIVO", "Estorne os recebimentos confirmados antes de cancelar a comanda.", 409);
+
+    const estornados = new Set<number>();
+    for (const lancamento of extratoInicial.lancamentos) {
+      if (lancamento.tipo !== "debito" || lancamento.origemTipo !== "consumo" || !lancamento.origemId || estornados.has(lancamento.origemId)) continue;
+      await estornarCobrancaNaTransacao(comandaId, lancamento.id, tx, agora);
+      estornados.add(lancamento.origemId);
+    }
+
+    const extratoFinal = await obterExtratoComanda(comandaId, tx);
+    const ativas = extratoFinal.lancamentos.filter((item) => !item.estornaLancamentoId && !extratoFinal.lancamentos.some((outro) => outro.estornaLancamentoId === item.id));
+    if (extratoFinal.saldoCentavos !== 0 || ativas.length) throw new ErroComanda("HISTORICO_ATIVO", "Esta comanda possui lançamentos que não podem ser estornados automaticamente.", 409);
+    const [conta] = await tx.update(comanda).set({ status: "cancelada", total: 0, fechadaAt: agora }).where(eq(comanda.id, comandaId)).returning();
+    return { ...extratoFinal, comanda: conta };
+  });
 }

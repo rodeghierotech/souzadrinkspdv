@@ -20,6 +20,7 @@ export function invalidarCachesProduto(qc: QueryClient) {
   return Promise.all([
     qc.invalidateQueries({ queryKey: produtoKeys.all }),
     qc.invalidateQueries({ queryKey: ["estoque", "saldos"] }),
+    qc.invalidateQueries({ queryKey: ["dashboard"] }),
   ]);
 }
 

@@ -1,17 +1,17 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createTestDb } from "../../test/create-test-db";
-import { fichaTecnicaItem, produto } from "../../db/schema";
+import { createPostgresTestDb } from "../../test/create-postgres-test-db";
+import { fichaTecnicaItem, produto } from "../../db/schema.postgres";
 import { validarMudancaTipoEstoque } from "./product-stock-integrity";
 
-test("ingrediente usado em ficha não muda para modo incompatível", () => {
-  const f = createTestDb();
+test("ingrediente usado em ficha não muda para modo incompatível", async () => {
+  const f = await createPostgresTestDb();
   try {
-    const [preparado] = f.db.insert(produto).values({ nome: "Drink", preco: 20, tipoEstoque: "preparado" }).returning().all();
-    const [ingrediente] = f.db.insert(produto).values({ nome: "Vodka", preco: 80, tipoEstoque: "liquido", conteudoEmbalagemMl: 1000 }).returning().all();
-    f.db.insert(fichaTecnicaItem).values({ produtoPreparadoId: preparado.id, ingredienteId: ingrediente.id, quantidadeMl: 50 }).run();
-    assert.throws(() => f.db.transaction((tx) => validarMudancaTipoEstoque(ingrediente.id, "unidade", tx)), /ingrediente|ficha/i);
-    assert.throws(() => f.db.transaction((tx) => validarMudancaTipoEstoque(preparado.id, "sem_controle", tx)), /ficha/i);
-    assert.doesNotThrow(() => f.db.transaction((tx) => validarMudancaTipoEstoque(ingrediente.id, "liquido", tx)));
-  } finally { f.close(); }
+    const [preparado] = await f.db.insert(produto).values({ nome: "Drink", preco: 20, tipoEstoque: "preparado" }).returning();
+    const [ingrediente] = await f.db.insert(produto).values({ nome: "Vodka", preco: 80, tipoEstoque: "liquido", conteudoEmbalagemMl: 1000 }).returning();
+    await f.db.insert(fichaTecnicaItem).values({ produtoPreparadoId: preparado.id, ingredienteId: ingrediente.id, quantidadeMl: 50 });
+    await assert.rejects(() => f.db.transaction(async (tx) => validarMudancaTipoEstoque(ingrediente.id, "unidade", tx)), /ingrediente|ficha/i);
+    await assert.rejects(() => f.db.transaction(async (tx) => validarMudancaTipoEstoque(preparado.id, "sem_controle", tx)), /ficha/i);
+    await assert.doesNotReject(() => f.db.transaction(async (tx) => validarMudancaTipoEstoque(ingrediente.id, "liquido", tx)));
+  } finally { await f.close(); }
 });

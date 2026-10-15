@@ -1,9 +1,10 @@
-import { describe, expect, it } from "vitest";
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import { MOBILE_MORE_DESTINATIONS, MOBILE_PDV_DESTINATIONS } from "./pdv-navigation";
 
 describe("navegação móvel do PDV", () => {
-  it("preserva os quatro destinos principais e expõe estoque, caixa e financeiro em Mais", () => {
-    expect(MOBILE_PDV_DESTINATIONS.map((item) => item.href)).toEqual(["/pdv", "/pdv/rapido", "/historico", "/produtos"]);
-    expect(MOBILE_MORE_DESTINATIONS.map((item) => item.href)).toEqual(["/estoque", "/caixa", "/financeiro"]);
+  it("preserva os quatro destinos principais e expõe caixa e financeiro em Mais", () => {
+    assert.deepEqual(MOBILE_PDV_DESTINATIONS.map((item) => item.href), ["/pdv", "/pdv/rapido", "/dashboard", "/produtos"]);
+    assert.deepEqual(MOBILE_MORE_DESTINATIONS.map((item) => item.href), ["/caixa", "/financeiro"]);
   });
 });

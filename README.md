@@ -1,11 +1,11 @@
-# 🍺 Santa Adega — Sistema PDV
+# SOUZA DRINKS & Conveniência — Sistema PDV
 
-Sistema de Ponto de Venda completo para a Santa Adega. Comandas, produtos, leitor de código de barras e autenticação admin.
+Sistema de Ponto de Venda completo para a SOUZA DRINKS & Conveniência. Comandas, produtos, leitor de código de barras e autenticação admin.
 
 ## Stack
 
 - **Next.js 15** (App Router)
-- **Drizzle ORM** + **SQLite** (better-sqlite3)
+- **Drizzle ORM** + **PostgreSQL** (Supabase)
 - **Better Auth** (autenticação local)
 - **shadcn/ui** + **TailwindCSS**
 - **TanStack React Query**
@@ -32,20 +32,21 @@ Crie o arquivo `.env.local` na raiz do projeto:
 BETTER_AUTH_SECRET=sua-chave-secreta-super-segura-minimo-32-caracteres
 BETTER_AUTH_URL=http://localhost:3000
 NEXT_PUBLIC_BETTER_AUTH_URL=http://localhost:3000
-DATABASE_URL=./santa-adega.db
+# Supabase Transaction Pooler. Nunca publique a senha deste valor.
+DATABASE_URL=postgresql://postgres.PROJECT_REF:SUA_SENHA@aws-0-SUA_REGIAO.pooler.supabase.com:6543/postgres
 ```
 
 > ⚠️ A chave `BETTER_AUTH_SECRET` deve ter pelo menos 32 caracteres. Use um gerador de string aleatória.
 
 ### 3. Rodar as migrations do banco de dados
 
-Antes de atualizar um banco existente, feche o PDV e faça uma cópia dos arquivos do SQLite (`.db`, `-wal` e `-shm`, quando existirem). As migrations preservam produtos, vendas e comandas legadas, mas não importam o estoque antigo para o novo livro de movimentos.
+As migrations PostgreSQL são aplicadas no projeto Supabase configurado em `DATABASE_URL`.
 
 ```bash
 npm run db:push
 ```
 
-Isso cria o arquivo `santa-adega.db` com todas as tabelas necessárias.
+Isso cria ou atualiza as tabelas necessárias no PostgreSQL.
 
 **Alternativa — usando migrate:**
 
@@ -53,7 +54,7 @@ Isso cria o arquivo `santa-adega.db` com todas as tabelas necessárias.
 npm run db:migrate
 ```
 
-Após migrar, faça a contagem física inicial no módulo **Estoque** e registre entradas/ajustes. Não use o saldo antigo como ponto de partida: o estoque novo é calculado somente pelos movimentos registrados.
+Após migrar, faça a contagem física inicial no módulo **Estoque** e registre entradas/ajustes.
 
 ### 4. Popular o banco com produtos de exemplo (opcional)
 
@@ -81,6 +82,17 @@ Acesse: [http://localhost:3000](http://localhost:3000)
 4. Faça login
 
 O sistema redireciona automaticamente para o PDV.
+
+### Credenciais da demonstração local
+
+Após executar `npm run demo:seed`, use a conta abaixo para entrar na base de demonstração:
+
+```text
+E-mail: demo@souzadrinks.local
+Senha: Demo@123456
+```
+
+Essas credenciais são exclusivas da base local de demo e não devem ser usadas em produção.
 
 ---
 
@@ -154,7 +166,7 @@ O sistema redireciona automaticamente para o PDV.
 
 ## 🎨 Design
 
-Tema escuro inspirado na logo da Santa Adega:
+Tema escuro inspirado na identidade da SOUZA DRINKS & Conveniência:
 - Fundo: `#080808` / `#111111`
 - Dourado: `#C9A84C` / `#E8C96A`
 - Tipografia: Playfair Display (display) + Inter (corpo)
@@ -191,8 +203,8 @@ src/
 │   ├── ui/                    # shadcn/ui components
 │   └── providers.tsx
 ├── db/
-│   ├── index.ts               # Conexão SQLite
-│   ├── schema.ts              # Schema Drizzle
+│   ├── index.ts               # Conexão PostgreSQL
+│   ├── schema.postgres.ts     # Schema Drizzle PostgreSQL
 │   ├── seed.ts                # Seed de dados
 │   └── migrations/
 ├── hooks/
@@ -217,7 +229,7 @@ src/
 BETTER_AUTH_SECRET=chave-producao-ultra-segura-32-chars
 BETTER_AUTH_URL=https://seu-dominio.com
 NEXT_PUBLIC_BETTER_AUTH_URL=https://seu-dominio.com
-DATABASE_URL=/caminho/persistente/santa-adega.db
+DATABASE_URL=postgresql://postgres.PROJECT_REF:SUA_SENHA@aws-0-SUA_REGIAO.pooler.supabase.com:6543/postgres
 ```
 
 ### Build:
@@ -227,11 +239,11 @@ npm run build
 npm run start
 ```
 
-> Para deploy com SQLite em produção, use uma máquina/volume persistente e mantenha backup do arquivo. Ambientes serverless efêmeros não oferecem persistência compartilhada adequada para este banco.
+> Em produção, use o pooler do Supabase ou outra conexão PostgreSQL gerenciada. Nunca publique a senha no repositório.
 
 ## Estado de verificação desta implementação
 
-As migrations, seeds, testes e build descritos acima **não foram executados** durante esta implementação. Execute-os primeiro em uma cópia do banco e valide os fluxos de abertura/fechamento, venda dividida, confirmação de estoque e recebimento parcial antes de usar dados reais.
+As migrations e o seed PostgreSQL devem ser executados no projeto Supabase configurado antes de usar dados reais. O build depende de uma `DATABASE_URL` PostgreSQL válida no ambiente.
 
 ---
 
@@ -243,11 +255,11 @@ As migrations, seeds, testes e build descritos acima **não foram executados** d
 4. **Controle de estoque** — Quantidade em estoque por produto com alertas
 5. **Formas de pagamento** — PIX, dinheiro, cartão com controle de troco
 6. **Modo offline** — Service Worker + IndexedDB para funcionar sem internet
-7. **Backup automático** — Export do banco SQLite agendado
+7. **Backup automático** — Backups e PITR do PostgreSQL gerenciado
 8. **Dashboard analytics** — Produtos mais vendidos, horário de pico, ticket médio
 9. **Multi-adega** — Suporte a múltiplas filiais com banco compartilhado (PostgreSQL)
 10. **PWA** — Instalação como app no celular/tablet para uso no balcão
 
 ---
 
-© 2025 Santa Adega · PDV v1.0
+© 2025 SOUZA DRINKS & Conveniência · PDV v1.0

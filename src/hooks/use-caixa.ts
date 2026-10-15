@@ -8,7 +8,7 @@ export type CaixaSessaoAPI = {
   valorEsperadoDinheiroCentavos: number | null; valorContadoCentavos: number | null; diferencaCentavos: number | null;
   observacaoFechamento: string | null; abertaAt: string; fechadaAt: string | null;
 };
-export type TotaisCaixaAPI = { totalDinheiroCentavos: number; totalPixCentavos: number; totalCartaoCentavos: number; valorEsperadoDinheiroCentavos: number };
+export type TotaisCaixaAPI = { totalDinheiroCentavos: number; totalPixCentavos: number; totalCartaoCentavos: number; totalRecebidoCentavos: number; totalVendidoCentavos: number; totalPendenteSessaoCentavos: number; comandasPendentes: number };
 export type CaixaAtualAPI = { sessao: CaixaSessaoAPI; totais: TotaisCaixaAPI; dataOperacionalHoje: string; caixaAnteriorAberto: boolean } | null;
 
 export function formatarCentavos(valor: number) { return new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(valor / 100); }
@@ -30,11 +30,14 @@ async function requisitar<T>(url: string, body?: unknown): Promise<T> {
 
 export const caixaKey = ["caixa", "atual"] as const;
 export function useCaixaAtual() { return useQuery({ queryKey: caixaKey, queryFn: () => requisitar<CaixaAtualAPI>("/api/caixa/atual"), refetchInterval: 15000 }); }
+function invalidarCaixaEDashboard(qc: ReturnType<typeof useQueryClient>) {
+  return Promise.all([qc.invalidateQueries({ queryKey: caixaKey }), qc.invalidateQueries({ queryKey: ["dashboard"] })]);
+}
 export function useAbrirCaixa() {
   const qc = useQueryClient();
-  return useMutation({ mutationFn: (fundoInicialCentavos: number) => requisitar<CaixaSessaoAPI>("/api/caixa/abrir", { fundoInicialCentavos }), onSuccess: () => qc.invalidateQueries({ queryKey: caixaKey }) });
+  return useMutation({ mutationFn: (fundoInicialCentavos: number) => requisitar<CaixaAtualAPI>("/api/caixa/abrir", { fundoInicialCentavos }), onSuccess: () => invalidarCaixaEDashboard(qc) });
 }
 export function useFecharCaixa() {
   const qc = useQueryClient();
-  return useMutation({ mutationFn: (input: { caixaId: number; valorContadoCentavos: number; observacao?: string }) => requisitar<CaixaSessaoAPI>("/api/caixa/fechar", input), onSettled: () => qc.invalidateQueries({ queryKey: caixaKey }) });
+  return useMutation({ mutationFn: (input: { caixaId: number }) => requisitar<CaixaAtualAPI>("/api/caixa/fechar", input), onSettled: () => invalidarCaixaEDashboard(qc) });
 }

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { db } from "@/db";
-import { promocao, promocaoProduto, produto } from "@/db/schema";
+import { obterDbPostgres } from "@/db/postgres";
+import { promocao, promocaoProduto, produto } from "@/db/schema.postgres";
 import { eq, and } from "drizzle-orm";
 import { z } from "zod";
 import { auth } from "@/lib/auth";
@@ -29,6 +29,7 @@ const promocaoSchema = z.object({
 export async function GET(request: NextRequest) {
   try {
     await checkAuth();
+    const db = obterDbPostgres();
     const { searchParams } = new URL(request.url);
     const apenasAtivas = searchParams.get("ativas") === "true";
 
@@ -79,6 +80,7 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   try {
     await checkAuth();
+    const db = obterDbPostgres();
     const body = await request.json();
     const parsed = promocaoSchema.safeParse(body);
 

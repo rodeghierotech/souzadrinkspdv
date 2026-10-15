@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { headers } from "next/headers";
 import { z } from "zod";
 import { auth } from "@/lib/auth";
-import { db } from "@/db";
+import { obterDbPostgres } from "@/db/postgres";
 import { registrarEntrada } from "@/lib/services/inventory-service";
 import { ErroConflitoIdempotencia, registrarCompra } from "@/lib/services/purchase-service";
 
@@ -19,7 +19,7 @@ export async function POST(request: NextRequest) {
     const parsed = schema.safeParse(await request.json());
     if (!parsed.success) return NextResponse.json({ error: parsed.error.errors[0].message }, { status: 400 });
     try {
-      const resultado = db.transaction((tx) => parsed.data.tipo === "compra"
+      const resultado = await obterDbPostgres().transaction(async (tx) => parsed.data.tipo === "compra"
         ? registrarCompra(parsed.data, tx)
         : registrarEntrada(parsed.data, tx));
       return NextResponse.json({ data: resultado }, { status: 201 });

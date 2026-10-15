@@ -1,16 +1,30 @@
-import path from "path";
+type VariaveisBanco = Readonly<Record<string, string | undefined>>;
 
-const DEMO_FILENAME = "santa-adega-demo.db";
-
-export function selecionarBancoDemo(demoDatabaseUrl: string | undefined, databaseUrl: string | undefined) {
-  return demoDatabaseUrl?.trim() || databaseUrl?.trim() || `./${DEMO_FILENAME}`;
+function normalizarUrl(valor: string | undefined) {
+  return valor?.trim();
 }
 
-export function resolverBancoDemo(configurado: string | undefined, cwd = process.cwd()) {
-  const bruto = configurado?.trim() || `./${DEMO_FILENAME}`;
-  const resolvido = path.resolve(cwd, bruto);
-  if (path.basename(resolvido).toLocaleLowerCase("en-US") !== DEMO_FILENAME) {
-    throw new Error(`Reset demo recusado: o banco deve se chamar exatamente ${DEMO_FILENAME}.`);
+function exigirUrlPostgres(valor: string | undefined) {
+  const url = normalizarUrl(valor);
+  if (!url) throw new Error("DEMO_DATABASE_URL é obrigatória para executar o seed demonstrativo.");
+  if (!/^postgres(?:ql)?:\/\//i.test(url)) {
+    throw new Error("DEMO_DATABASE_URL deve usar uma URL PostgreSQL.");
   }
-  return resolvido;
+  return url;
+}
+
+/**
+ * O seed demonstrativo pode limpar registros, portanto nunca herda a URL do
+ * runtime. A igualdade literal também bloqueia o erro comum de copiar a mesma
+ * string para os ambientes de demonstração, operação e testes.
+ */
+export function obterUrlBancoDemo(variaveis: VariaveisBanco) {
+  const urlDemo = exigirUrlPostgres(variaveis.DEMO_DATABASE_URL);
+  if (urlDemo === normalizarUrl(variaveis.DATABASE_URL)) {
+    throw new Error("O banco demonstrativo não pode apontar para a URL operacional.");
+  }
+  if (urlDemo === normalizarUrl(variaveis.TEST_DATABASE_URL)) {
+    throw new Error("O banco demonstrativo não pode apontar para a URL de testes.");
+  }
+  return urlDemo;
 }

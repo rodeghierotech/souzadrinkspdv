@@ -2,13 +2,14 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { LayoutGrid, Zap, History, Package, Boxes, MoreHorizontal, WalletCards, ChartNoAxesCombined } from "lucide-react";
+import { LayoutGrid, Zap, Package, MoreHorizontal, WalletCards, ChartNoAxesCombined } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useState } from "react";
 import { MOBILE_MORE_DESTINATIONS, MOBILE_PDV_DESTINATIONS } from "@/lib/pdv-navigation";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { ThemeToggle } from "@/components/theme-provider";
 
-const ICONS = { "/pdv": LayoutGrid, "/pdv/rapido": Zap, "/historico": History, "/produtos": Package, "/estoque": Boxes, "/caixa": WalletCards, "/financeiro": ChartNoAxesCombined } as const;
+const ICONS = { "/pdv": LayoutGrid, "/pdv/rapido": Zap, "/dashboard": ChartNoAxesCombined, "/produtos": Package, "/caixa": WalletCards, "/financeiro": ChartNoAxesCombined } as const;
 const ITEMS = MOBILE_PDV_DESTINATIONS.map((item) => ({ ...item, icon: ICONS[item.href], exact: item.href === "/pdv" }));
 
 const MORE_ITEMS = MOBILE_MORE_DESTINATIONS.map((item) => ({ ...item, icon: ICONS[item.href] }));
@@ -68,6 +69,7 @@ export function BottomNav() {
           <DialogContent className="top-auto bottom-0 translate-y-0 rounded-b-none max-w-none w-full">
             <DialogHeader><DialogTitle>Mais opções</DialogTitle><DialogDescription>Acesse estoque, caixa e relatórios financeiros.</DialogDescription></DialogHeader>
             <div className="grid grid-cols-3 gap-2">{MORE_ITEMS.map(({ href, label, icon: Icon }) => <Link key={href} href={href} onClick={() => setMaisAberto(false)} className="rounded-xl border border-border p-3 flex flex-col items-center gap-2 text-xs text-text-secondary focus:ring-2 focus:ring-gold"><Icon className="w-5 h-5 text-gold" />{label}</Link>)}</div>
+            <ThemeToggle className="w-full justify-center border border-border" />
           </DialogContent>
         </Dialog>
       </div>

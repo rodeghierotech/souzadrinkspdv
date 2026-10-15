@@ -1,6 +1,6 @@
 import { and, eq, gte, lt } from "drizzle-orm";
-import { db, type DB } from "../../db";
-import { caixaSessao, comandaLancamento, compraEstoque, despesa, recebimento } from "../../db/schema";
+import { obterDbPostgres, type PostgresDb } from "../../db/postgres";
+import { caixaSessao, comandaLancamento, compraEstoque, despesa, recebimento } from "../../db/schema.postgres";
 
 export type DespesaInput = { descricao: string; categoria: string; valorCentavos: number; data: string };
 
@@ -31,38 +31,40 @@ function somar(atual: number, parcela: number) {
   return total;
 }
 
-export function listarDespesas(anoMes: string, conexao: DB = db) {
+export async function listarDespesas(anoMes: string, conexao: PostgresDb = obterDbPostgres()) {
   const { inicio, fim } = validarAnoMes(anoMes);
-  return conexao.select().from(despesa).where(and(gte(despesa.data, inicio), lt(despesa.data, fim))).orderBy(despesa.data).all();
+  return conexao.select().from(despesa).where(and(gte(despesa.data, inicio), lt(despesa.data, fim))).orderBy(despesa.data);
 }
 
-export function criarDespesa(input: DespesaInput, conexao: DB = db) {
-  const [registro] = conexao.insert(despesa).values(validarDespesa(input)).returning().all();
+export async function criarDespesa(input: DespesaInput, conexao: PostgresDb = obterDbPostgres()) {
+  const [registro] = await conexao.insert(despesa).values(validarDespesa(input)).returning();
   return registro;
 }
 
-export function atualizarDespesa(id: number, input: DespesaInput, conexao: DB = db) {
+export async function atualizarDespesa(id: number, input: DespesaInput, conexao: PostgresDb = obterDbPostgres()) {
   if (!Number.isSafeInteger(id) || id <= 0) throw new Error("Despesa inválida.");
-  const [registro] = conexao.update(despesa).set(validarDespesa(input)).where(eq(despesa.id, id)).returning().all();
+  const [registro] = await conexao.update(despesa).set(validarDespesa(input)).where(eq(despesa.id, id)).returning();
   if (!registro) throw new Error("Despesa não encontrada.");
   return registro;
 }
 
-export function excluirDespesa(id: number, conexao: DB = db) {
+export async function excluirDespesa(id: number, conexao: PostgresDb = obterDbPostgres()) {
   if (!Number.isSafeInteger(id) || id <= 0) throw new Error("Despesa inválida.");
-  const [registro] = conexao.delete(despesa).where(eq(despesa.id, id)).returning().all();
+  const [registro] = await conexao.delete(despesa).where(eq(despesa.id, id)).returning();
   if (!registro) throw new Error("Despesa não encontrada.");
   return registro;
 }
 
-export function obterResumoMensal(anoMes: string, conexao: DB = db) {
+export async function obterResumoMensal(anoMes: string, conexao: PostgresDb = obterDbPostgres()) {
   const { inicio, fim } = validarAnoMes(anoMes);
-  const receitas = conexao.select({ valorCentavos: recebimento.totalCentavos })
+  const receitas = await conexao.select({ valorCentavos: recebimento.totalCentavos })
     .from(recebimento).innerJoin(caixaSessao, eq(caixaSessao.id, recebimento.caixaId))
-    .where(and(eq(recebimento.status, "confirmado"), gte(caixaSessao.dataOperacional, inicio), lt(caixaSessao.dataOperacional, fim))).all();
-  const gastos = listarDespesas(anoMes, conexao);
-  const compras = conexao.select().from(compraEstoque).where(and(gte(compraEstoque.data, inicio), lt(compraEstoque.data, fim))).all();
-  const lancamentos = conexao.select({ comandaId: comandaLancamento.comandaId, tipo: comandaLancamento.tipo, valorCentavos: comandaLancamento.valorCentavos }).from(comandaLancamento).all();
+    .where(and(eq(recebimento.status, "confirmado"), gte(caixaSessao.dataOperacional, inicio), lt(caixaSessao.dataOperacional, fim)));
+  const [gastos, compras, lancamentos] = await Promise.all([
+    listarDespesas(anoMes, conexao),
+    conexao.select().from(compraEstoque).where(and(gte(compraEstoque.data, inicio), lt(compraEstoque.data, fim))),
+    conexao.select({ comandaId: comandaLancamento.comandaId, tipo: comandaLancamento.tipo, valorCentavos: comandaLancamento.valorCentavos }).from(comandaLancamento),
+  ]);
   const totalRecebidoCentavos = receitas.reduce((total, linha) => somar(total, linha.valorCentavos), 0);
   const despesasCentavos = gastos.reduce((total, linha) => somar(total, linha.valorCentavos), 0);
   const comprasCentavos = compras.reduce((total, linha) => somar(total, linha.custoTotalCentavos), 0);

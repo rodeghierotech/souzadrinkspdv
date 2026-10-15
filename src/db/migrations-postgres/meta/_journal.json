@@ -1,0 +1,27 @@
+{
+  "version": "7",
+  "dialect": "postgresql",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "7",
+      "when": 1791590784906,
+      "tag": "0000_postgres_baseline",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1791742885481,
+      "tag": "0001_estoque_bigint",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1791987531269,
+      "tag": "0002_financeiro_bigint",
+      "breakpoints": true
+    }
+  ]
+}

@@ -2,7 +2,7 @@
 
 ## Objetivo
 
-Evoluir o Santa Adega PDV para controlar estoque por apresentações e conversões, preparar copões por ficha técnica, dividir consumos entre clientes, manter comandas com saldo, operar um caixa diário obrigatório e calcular o resultado financeiro mensal.
+Evoluir o PDV da SOUZA DRINKS para controlar estoque por apresentações e conversões, preparar copões por ficha técnica, dividir consumos entre clientes, manter comandas com saldo, operar um caixa diário obrigatório e calcular o resultado financeiro mensal.
 
 O dono é o único operador. Não haverá divisão de vendas, comissão ou permissões por funcionário nesta versão.
 

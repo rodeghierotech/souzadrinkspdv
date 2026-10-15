@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { FormaPagamento } from "@/db/schema";
+import type { FormaPagamento, TipoCartao } from "@/db/schema.postgres";
 import type { ConfirmacaoEstoque } from "@/lib/domain/inventory";
+import { lerJsonHttp, mensagemErroHttp } from "@/lib/browser-safe";
 
 const API = "/api/vendas";
 
@@ -16,6 +17,7 @@ export interface VendaPayload {
   idempotencyKey?: string;
   itens: VendaItemPayload[];
   formaPagamento: FormaPagamento;
+  tipoCartao?: TipoCartao;
   valorRecebido?: number;
   descontoValor?: number;
   descontoPercentual?: number;
@@ -32,7 +34,7 @@ export interface VendaIntegradaPayload {
   itens: { produtoId: number; apresentacaoId?: number | null; quantidade: number; rateios: RateioVendaPayload[] }[];
   descontoCentavos?: number;
   descontoPercentual?: number;
-  parcelas: { formaPagamento: FormaPagamento; valorCentavos: number }[];
+  parcelas: { formaPagamento: FormaPagamento; tipoCartao?: TipoCartao; valorCentavos: number }[];
   valorRecebidoDinheiroCentavos?: number;
   confirmacoes?: ConfirmacaoEstoque[];
   versaoRateio: 2;
@@ -72,18 +74,19 @@ export interface VendaAPI {
   createdAt: string | null;
   itens: VendaItemAPI[];
   consumoId?: number;
-  parcelas?: { formaPagamento: FormaPagamento; valorCentavos: number }[];
+  parcelas?: { formaPagamento: FormaPagamento; tipoCartao?: TipoCartao | null; valorCentavos: number }[];
   recebimento?: { totalCentavos: number; valorRecebidoDinheiroCentavos: number | null; trocoCentavos: number | null } | null;
   destinos?: { label: string; tipo: "imediato" | "comanda"; valorCentavos: number; saldoRestanteCentavos: number | null }[];
   historicoId?: string;
   origem?: "legado" | "novo";
-  tipo?: "venda" | "recebimento_comanda" | "debito_comanda";
+  tipo?: "venda" | "recebimento_comanda" | "debito_comanda" | "abertura_caixa" | "fechamento_caixa";
   statusHistorico?: "confirmado" | "pendente" | "estornado";
   formaPagamentoLabel?: string;
   totalCentavos?: number;
   comandaLabel?: string | null;
   clienteLabel?: string | null;
   saldoRestanteCentavos?: number | null;
+  detalhes?: { label: string; value: string }[];
 }
 
 export interface CartItem {
@@ -156,8 +159,8 @@ export function useVendas(filtros?: { limit?: number; dataInicio?: string; dataF
       if (filtros?.status) params.set("status", filtros.status);
       if (filtros?.formaPagamento) params.set("formaPagamento", filtros.formaPagamento);
       const res = await fetch(`${API}?${params}`);
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error);
+      const json = await lerJsonHttp(res);
+      if (!res.ok) throw new Error(mensagemErroHttp(json, "Não foi possível carregar as vendas."));
       return json.data;
     },
     staleTime: 60 * 1000, // 1 minuto
@@ -175,8 +178,8 @@ export function useFinalizarVenda() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });
-      const json = await res.json();
-      if (!res.ok) throw new ErroVendaApi(json, res.status);
+      const json = await lerJsonHttp(res);
+      if (!res.ok) throw new ErroVendaApi({ ...json, error: mensagemErroHttp(json, "Não foi possível registrar a venda.") }, res.status);
       return json.data;
     },
     onSuccess: async () => {
@@ -189,6 +192,7 @@ export function useFinalizarVenda() {
         qc.invalidateQueries({ queryKey: ["estoque", "saldos"] }),
         qc.invalidateQueries({ queryKey: ["estoque", "movimentos"] }),
         qc.invalidateQueries({ queryKey: ["produtos"] }),
+        qc.invalidateQueries({ queryKey: ["dashboard"] }),
       ]);
     },
   });
@@ -196,7 +200,7 @@ export function useFinalizarVenda() {
 
 export async function cotarVenda(payload: { itens: { produtoId: number; apresentacaoId?: number | null; quantidade: number }[]; descontoCentavos?: number; descontoPercentual?: number }): Promise<CotacaoVendaAPI> {
   const res = await fetch("/api/vendas/cotacao", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
-  const json = await res.json();
-  if (!res.ok) throw new Error(json.error || "Erro ao calcular cotação");
+  const json = await lerJsonHttp(res);
+  if (!res.ok) throw new Error(mensagemErroHttp(json, "Não foi possível calcular a cotação da venda."));
   return json.data;
 }

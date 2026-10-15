@@ -10,11 +10,11 @@ const config: Config = {
   theme: {
     extend: {
       colors: {
-        background: "#080808",
-        surface: "#111111",
-        "surface-elevated": "#1a1a1a",
-        "surface-hover": "#222222",
-        border: "#2a2a2a",
+        background: "var(--background)",
+        surface: "var(--surface)",
+        "surface-elevated": "var(--surface-elevated)",
+        "surface-hover": "var(--surface-hover)",
+        border: "var(--border)",
         "border-gold": "rgba(201, 168, 76, 0.25)",
         gold: {
           DEFAULT: "#C9A84C",
@@ -24,9 +24,9 @@ const config: Config = {
           muted: "rgba(201, 168, 76, 0.15)",
         },
         text: {
-          primary: "#F5F0E0",
-          secondary: "#A89880",
-          muted: "#6B5D4F",
+          primary: "var(--text-primary)",
+          secondary: "var(--text-secondary)",
+          muted: "var(--text-muted)",
         },
         success: "#4CAF7D",
         danger: "#E05252",

@@ -88,18 +88,22 @@ export const produto = sqliteTable("produto", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   nome: text("nome").notNull(),
   preco: real("preco").notNull(),
+  custoCentavos: integer("custo_centavos"),
   codigoBarras: text("codigo_barras").unique(),
   categoria: text("categoria", { enum: categorias }).notNull().default("outro"),
   marca: text("marca"),
   tipoEstoque: text("tipo_estoque", { enum: tiposEstoque }).notNull().default("sem_controle"),
   conteudoEmbalagemMl: integer("conteudo_embalagem_ml"),
   volumeDoseMl: integer("volume_dose_ml"),
+  // Unidades para produto unitário; volume total em ml para líquido.
+  estoqueMinimo: integer("estoque_minimo").notNull().default(0),
   ativo: integer("ativo", { mode: "boolean" }).notNull().default(true),
   createdAt: integer("created_at", { mode: "timestamp" }).notNull().default(sql`(unixepoch())`),
   updatedAt: integer("updated_at", { mode: "timestamp" }).notNull().default(sql`(unixepoch())`),
 }, (table) => ({
   idx_barcode: index("idx_produto_barcode").on(table.codigoBarras),
   idx_ativo: index("idx_produto_ativo").on(table.ativo),
+  minimo_nao_negativo: check("ck_produto_estoque_minimo", sql`${table.estoqueMinimo} >= 0`),
 }));
 
 export const cliente = sqliteTable("cliente", {
@@ -146,6 +150,8 @@ export const comandaItem = sqliteTable("comanda_item", {
 
 export const formasPagamento = ["dinheiro", "cartao", "pix"] as const;
 export type FormaPagamento = (typeof formasPagamento)[number];
+export const tiposCartao = ["debito", "credito"] as const;
+export type TipoCartao = (typeof tiposCartao)[number];
 
 export const venda = sqliteTable("venda", {
   id: integer("id").primaryKey({ autoIncrement: true }),
@@ -230,11 +236,15 @@ export const fichaTecnicaItem = sqliteTable("ficha_tecnica_item", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   produtoPreparadoId: integer("produto_preparado_id").notNull().references(() => produto.id),
   ingredienteId: integer("ingrediente_id").notNull().references(() => produto.id),
-  quantidadeMl: integer("quantidade_ml").notNull(),
+  quantidadeMl: integer("quantidade_ml"),
+  quantidadeUnidades: integer("quantidade_unidades"),
   createdAt: integer("created_at", { mode: "timestamp" }).notNull().default(sql`(unixepoch())`),
 }, (table) => ({
   uq_item: uniqueIndex("uq_ficha_preparado_ingrediente").on(table.produtoPreparadoId, table.ingredienteId),
-  quantidade_positiva: check("ck_ficha_quantidade_positiva", sql`${table.quantidadeMl} > 0`),
+  quantidade_positiva: check("ck_ficha_quantidade_positiva", sql`(
+    (${table.quantidadeMl} IS NOT NULL AND ${table.quantidadeMl} > 0 AND ${table.quantidadeUnidades} IS NULL)
+    OR (${table.quantidadeUnidades} IS NOT NULL AND ${table.quantidadeUnidades} > 0 AND ${table.quantidadeMl} IS NULL)
+  )`),
 }));
 
 export const movimentoEstoque = sqliteTable("movimento_estoque", {
@@ -308,10 +318,14 @@ export const consumoItemIngrediente = sqliteTable("consumo_item_ingrediente", {
   consumoItemId: integer("consumo_item_id").notNull().references(() => consumoItem.id),
   ingredienteId: integer("ingrediente_id").notNull().references(() => produto.id),
   nomeIngrediente: text("nome_ingrediente").notNull(),
-  quantidadeMl: integer("quantidade_ml").notNull(),
+  quantidadeMl: integer("quantidade_ml"),
+  quantidadeUnidades: integer("quantidade_unidades"),
   createdAt: integer("created_at", { mode: "timestamp" }).notNull().default(sql`(unixepoch())`),
 }, (table) => ({
-  quantidade_positiva: check("ck_consumo_ingrediente_quantidade_positiva", sql`${table.quantidadeMl} > 0`),
+  quantidade_positiva: check("ck_consumo_ingrediente_quantidade_positiva", sql`(
+    (${table.quantidadeMl} IS NOT NULL AND ${table.quantidadeMl} > 0 AND ${table.quantidadeUnidades} IS NULL)
+    OR (${table.quantidadeUnidades} IS NOT NULL AND ${table.quantidadeUnidades} > 0 AND ${table.quantidadeMl} IS NULL)
+  )`),
 }));
 
 export const comandaLancamento = sqliteTable("comanda_lancamento", {
@@ -364,6 +378,7 @@ export const recebimentoParcela = sqliteTable("recebimento_parcela", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   recebimentoId: integer("recebimento_id").notNull().references(() => recebimento.id),
   formaPagamento: text("forma_pagamento", { enum: formasPagamento }).notNull(),
+  tipoCartao: text("tipo_cartao", { enum: tiposCartao }),
   valorCentavos: integer("valor_centavos").notNull(),
 }, (table) => ({
   valor_positivo: check("ck_recebimento_parcela_valor_positivo", sql`${table.valorCentavos} > 0`),

@@ -1,16 +1,25 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import path from "node:path";
-import { resolverBancoDemo, selecionarBancoDemo } from "./seed-safety";
+import { obterUrlBancoDemo } from "./seed-safety";
 
-test("demo aceita somente o arquivo isolado esperado", () => {
-  assert.equal(resolverBancoDemo("./santa-adega-demo.db", "C:/workspace"), path.resolve("C:/workspace", "santa-adega-demo.db"));
-  assert.throws(() => resolverBancoDemo("./santa-adega.db", "C:/workspace"), /recusado/i);
-  assert.throws(() => resolverBancoDemo("C:/dados/producao.db", "C:/workspace"), /recusado/i);
+test("seed demonstrativo exige uma URL PostgreSQL exclusiva", () => {
+  const demo = "postgresql://demo:senha@demo.example.com:5432/demo";
+  assert.equal(obterUrlBancoDemo({ DEMO_DATABASE_URL: demo }), demo);
+  assert.throws(() => obterUrlBancoDemo({}), /DEMO_DATABASE_URL é obrigatória/i);
+  assert.throws(
+    () => obterUrlBancoDemo({ DEMO_DATABASE_URL: "./souza-drinks-demo.db" }),
+    /deve usar uma URL PostgreSQL/i,
+  );
 });
 
-test("demo prioriza override explícito e senão usa o mesmo DATABASE_URL da aplicação", () => {
-  assert.equal(selecionarBancoDemo(" C:/demo/santa-adega-demo.db ", "C:/app/santa-adega-demo.db"), "C:/demo/santa-adega-demo.db");
-  assert.equal(selecionarBancoDemo(undefined, " C:/app/santa-adega-demo.db "), "C:/app/santa-adega-demo.db");
-  assert.equal(selecionarBancoDemo(undefined, undefined), "./santa-adega-demo.db");
+test("seed demonstrativo recusa a URL operacional ou de testes", () => {
+  const demo = "postgresql://demo:senha@demo.example.com:5432/demo";
+  assert.throws(
+    () => obterUrlBancoDemo({ DEMO_DATABASE_URL: demo, DATABASE_URL: demo }),
+    /não pode apontar para a URL operacional/i,
+  );
+  assert.throws(
+    () => obterUrlBancoDemo({ DEMO_DATABASE_URL: demo, TEST_DATABASE_URL: demo }),
+    /não pode apontar para a URL de testes/i,
+  );
 });

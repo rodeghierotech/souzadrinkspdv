@@ -1,5 +1,5 @@
 import { dividirIgualmente, validarRateio } from "@/lib/domain/money";
-import type { FormaPagamento } from "@/db/schema";
+import type { FormaPagamento, TipoCartao } from "@/db/schema.postgres";
 
 export type DestinoCheckout =
   | { tipo: "imediato"; label: string }
@@ -7,7 +7,7 @@ export type DestinoCheckout =
   | { tipo: "novo_cliente"; label: string; nome: string; telefone?: string; referencia: string };
 
 export type ParteCheckout = { id: string; valorCentavos: number; destino: DestinoCheckout };
-export type ParcelaCheckout = { formaPagamento: FormaPagamento; valorCentavos: number };
+export type ParcelaCheckout = { formaPagamento: FormaPagamento; tipoCartao?: TipoCartao; valorCentavos: number };
 
 export function escaparHtml(valor: string) {
   return valor.replace(/[&<>"']/g, (caractere) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[caractere]!);
@@ -67,6 +67,10 @@ export function validarParcelas(imediatoCentavos: number, parcelas: ParcelaCheck
     return { dinheiroCentavos: 0, trocoCentavos: 0 };
   }
   validarRateio(imediatoCentavos, parcelas.map((parcela) => parcela.valorCentavos));
+  for (const parcela of parcelas) {
+    if (parcela.formaPagamento === "cartao" && !parcela.tipoCartao) throw new RangeError("Escolha débito ou crédito para o cartão.");
+    if (parcela.formaPagamento !== "cartao" && parcela.tipoCartao) throw new RangeError("Modalidade de cartão só pode ser usada em parcelas de cartão.");
+  }
   const dinheiroCentavos = parcelas.filter((p) => p.formaPagamento === "dinheiro").reduce((s, p) => s + p.valorCentavos, 0);
   if (!Number.isSafeInteger(dinheiroCentavos)) throw new RangeError("Total em dinheiro inválido.");
   if (dinheiroCentavos > 0) {
@@ -77,5 +81,11 @@ export function validarParcelas(imediatoCentavos: number, parcelas: ParcelaCheck
     throw new RangeError("Valor entregue exige uma parcela em dinheiro.");
   }
   return { dinheiroCentavos, trocoCentavos: dinheiroCentavos ? entregueDinheiroCentavos! - dinheiroCentavos : 0 };
+}
+
+export function somarQuantidadesPorProduto(itens: Iterable<{ produtoId: number; quantidade: number }>) {
+  const totais: Record<number, number> = {};
+  for (const item of itens) totais[item.produtoId] = (totais[item.produtoId] ?? 0) + item.quantidade;
+  return totais;
 }
 

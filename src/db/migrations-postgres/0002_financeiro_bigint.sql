@@ -1,0 +1,24 @@
+-- Preserve SQLite INTEGER's 64-bit range for cent-based monetary values.
+-- This is a widening-only, non-destructive migration.
+ALTER TABLE "produto" ALTER COLUMN "custo_centavos" TYPE bigint USING "custo_centavos"::bigint;
+ALTER TABLE "produto_apresentacao" ALTER COLUMN "preco_centavos" TYPE bigint USING "preco_centavos"::bigint;
+ALTER TABLE "caixa_sessao" ALTER COLUMN "fundo_inicial_centavos" TYPE bigint USING "fundo_inicial_centavos"::bigint;
+ALTER TABLE "caixa_sessao" ALTER COLUMN "total_dinheiro_centavos" TYPE bigint USING "total_dinheiro_centavos"::bigint;
+ALTER TABLE "caixa_sessao" ALTER COLUMN "total_pix_centavos" TYPE bigint USING "total_pix_centavos"::bigint;
+ALTER TABLE "caixa_sessao" ALTER COLUMN "total_cartao_centavos" TYPE bigint USING "total_cartao_centavos"::bigint;
+ALTER TABLE "caixa_sessao" ALTER COLUMN "valor_esperado_dinheiro_centavos" TYPE bigint USING "valor_esperado_dinheiro_centavos"::bigint;
+ALTER TABLE "caixa_sessao" ALTER COLUMN "valor_contado_centavos" TYPE bigint USING "valor_contado_centavos"::bigint;
+ALTER TABLE "caixa_sessao" ALTER COLUMN "diferenca_centavos" TYPE bigint USING "diferenca_centavos"::bigint;
+ALTER TABLE "consumo" ALTER COLUMN "total_bruto_centavos" TYPE bigint USING "total_bruto_centavos"::bigint;
+ALTER TABLE "consumo" ALTER COLUMN "desconto_centavos" TYPE bigint USING "desconto_centavos"::bigint;
+ALTER TABLE "consumo" ALTER COLUMN "total_final_centavos" TYPE bigint USING "total_final_centavos"::bigint;
+ALTER TABLE "consumo_item" ALTER COLUMN "preco_unitario_centavos" TYPE bigint USING "preco_unitario_centavos"::bigint;
+ALTER TABLE "consumo_item" ALTER COLUMN "subtotal_centavos" TYPE bigint USING "subtotal_centavos"::bigint;
+ALTER TABLE "comanda_lancamento" ALTER COLUMN "valor_centavos" TYPE bigint USING "valor_centavos"::bigint;
+ALTER TABLE "rateio" ALTER COLUMN "valor_centavos" TYPE bigint USING "valor_centavos"::bigint;
+ALTER TABLE "recebimento" ALTER COLUMN "total_centavos" TYPE bigint USING "total_centavos"::bigint;
+ALTER TABLE "recebimento" ALTER COLUMN "valor_recebido_dinheiro_centavos" TYPE bigint USING "valor_recebido_dinheiro_centavos"::bigint;
+ALTER TABLE "recebimento" ALTER COLUMN "troco_centavos" TYPE bigint USING "troco_centavos"::bigint;
+ALTER TABLE "recebimento_parcela" ALTER COLUMN "valor_centavos" TYPE bigint USING "valor_centavos"::bigint;
+ALTER TABLE "compra_estoque" ALTER COLUMN "custo_total_centavos" TYPE bigint USING "custo_total_centavos"::bigint;
+ALTER TABLE "despesa" ALTER COLUMN "valor_centavos" TYPE bigint USING "valor_centavos"::bigint;

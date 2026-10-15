@@ -22,7 +22,7 @@ export function useResumoMensal(mes: string) { return useQuery({ queryKey: [...r
 export function useDespesas(mes: string) { return useQuery({ queryKey: [...despesasKey, mes], queryFn: () => requisitar<DespesaAPI[]>(`/api/despesas?mes=${encodeURIComponent(mes)}`) }); }
 function useMutacaoDespesa<TInput>(mutationFn: (input: TInput) => Promise<unknown>) {
   const qc = useQueryClient();
-  return useMutation({ mutationFn, onSuccess: () => { qc.invalidateQueries({ queryKey: resumoKey }); qc.invalidateQueries({ queryKey: despesasKey }); } });
+  return useMutation({ mutationFn, onSuccess: () => { qc.invalidateQueries({ queryKey: resumoKey }); qc.invalidateQueries({ queryKey: despesasKey }); qc.invalidateQueries({ queryKey: ["dashboard"] }); } });
 }
 export function useCriarDespesa() { return useMutacaoDespesa((input: DespesaInputAPI) => requisitar<DespesaAPI>("/api/despesas", "POST", input)); }
 export function useAtualizarDespesa() { return useMutacaoDespesa((input: DespesaInputAPI & { id: number }) => requisitar<DespesaAPI>(`/api/despesas/${input.id}`, "PUT", input)); }

@@ -1,6 +1,7 @@
-import { db, type DB } from "@/db";
+import { obterDbPostgres, type PostgresDb } from "@/db/postgres";
 import {
   cliente,
+  caixaSessao,
   comanda,
   comandaLancamento,
   consumo,
@@ -11,11 +12,11 @@ import {
   venda,
   vendaItem,
   type FormaPagamento,
-} from "@/db/schema";
+} from "@/db/schema.postgres";
 import { dataOperacional } from "@/lib/domain/business-date";
 
 export type OrigemHistorico = "legado" | "novo";
-export type TipoHistorico = "venda" | "recebimento_comanda" | "debito_comanda";
+export type TipoHistorico = "venda" | "recebimento_comanda" | "debito_comanda" | "abertura_caixa" | "fechamento_caixa";
 export type StatusHistorico = "confirmado" | "pendente" | "estornado";
 
 export type RegistroHistorico = {
@@ -43,11 +44,12 @@ export type RegistroHistorico = {
     precoUnitario: number;
     subtotal: number;
   }>;
-  parcelas?: Array<{ formaPagamento: FormaPagamento; valorCentavos: number }>;
+  parcelas?: Array<{ formaPagamento: FormaPagamento; tipoCartao?: "debito" | "credito" | null; valorCentavos: number }>;
   destinos?: Array<{ label: string; tipo: "imediato" | "comanda"; valorCentavos: number; saldoRestanteCentavos: number | null }>;
   comandaLabel?: string | null;
   clienteLabel?: string | null;
   saldoRestanteCentavos?: number | null;
+  detalhes?: Array<{ label: string; value: string }>;
 };
 
 export type FiltrosHistorico = {
@@ -104,10 +106,10 @@ function iso(data: Date) {
   return data.toISOString();
 }
 
-function rotuloPagamento(forma: RegistroHistorico["formaPagamento"]) {
+function rotuloPagamento(forma: RegistroHistorico["formaPagamento"], tipoCartao?: "debito" | "credito" | null) {
   if (!forma) return "Não informado";
   if (forma === "misto") return "Misto";
-  return forma === "pix" ? "PIX" : forma === "cartao" ? "Cartão" : "Dinheiro";
+  return forma === "pix" ? "PIX" : forma === "cartao" ? tipoCartao === "debito" ? "Cartão de débito" : tipoCartao === "credito" ? "Cartão de crédito" : "Cartão" : "Dinheiro";
 }
 
 function formaDasParcelas(parcelas: Array<{ formaPagamento: FormaPagamento }>): RegistroHistorico["formaPagamento"] {
@@ -144,17 +146,10 @@ export function ordenarEFiltrarHistorico(registros: RegistroHistorico[], filtros
     .slice(0, limite);
 }
 
-export function listarHistorico(filtros: FiltrosHistorico = {}, conexao: DB = db): RegistroHistorico[] {
-  const vendasLegadas = conexao.select().from(venda).all();
-  const itensLegados = conexao.select().from(vendaItem).all();
-  const consumos = conexao.select().from(consumo).all();
-  const itensNovos = conexao.select().from(consumoItem).all();
-  const rateios = conexao.select().from(rateio).all();
-  const recebimentos = conexao.select().from(recebimento).all();
-  const parcelas = conexao.select().from(recebimentoParcela).all();
-  const comandas = conexao.select().from(comanda).all();
-  const clientes = conexao.select().from(cliente).all();
-  const lancamentos = conexao.select().from(comandaLancamento).all();
+export async function listarHistorico(filtros: FiltrosHistorico = {}, conexao: PostgresDb = obterDbPostgres()): Promise<RegistroHistorico[]> {
+  const [vendasLegadas, itensLegados, consumos, itensNovos, rateios, recebimentos, parcelas, comandas, clientes, lancamentos, caixas] = await Promise.all([
+    conexao.select().from(venda), conexao.select().from(vendaItem), conexao.select().from(consumo), conexao.select().from(consumoItem), conexao.select().from(rateio), conexao.select().from(recebimento), conexao.select().from(recebimentoParcela), conexao.select().from(comanda), conexao.select().from(cliente), conexao.select().from(comandaLancamento), conexao.select().from(caixaSessao),
+  ]);
 
   const itensLegadosPorVenda = new Map<number, typeof itensLegados>();
   for (const item of itensLegados) itensLegadosPorVenda.set(item.vendaId, [...(itensLegadosPorVenda.get(item.vendaId) ?? []), item]);
@@ -263,12 +258,12 @@ export function listarHistorico(filtros: FiltrosHistorico = {}, conexao: DB = db
       descontoPercentual: null,
       totalFinal: pagamento.totalCentavos / 100,
       formaPagamento: forma,
-      formaPagamentoLabel: rotuloPagamento(forma),
+      formaPagamentoLabel: rotuloPagamento(forma, partes[0]?.tipoCartao),
       valorRecebido: pagamento.valorRecebidoDinheiroCentavos == null ? null : pagamento.valorRecebidoDinheiroCentavos / 100,
       troco: pagamento.trocoCentavos == null ? null : pagamento.trocoCentavos / 100,
       createdAt: iso(pagamento.createdAt),
       itens,
-      parcelas: partes.map((item) => ({ formaPagamento: item.formaPagamento, valorCentavos: item.valorCentavos })),
+      parcelas: partes.map((item) => ({ formaPagamento: item.formaPagamento, tipoCartao: item.tipoCartao, valorCentavos: item.valorCentavos })),
       comandaLabel: conta?.identificador ?? null,
       clienteLabel: pessoa?.nome ?? null,
       saldoRestanteCentavos: saldoRestante,
@@ -335,6 +330,60 @@ export function listarHistorico(filtros: FiltrosHistorico = {}, conexao: DB = db
         }),
       destinos: destinosDetalhados,
     });
+  }
+
+  for (const caixa of caixas) {
+    registros.push({
+      historicoId: `caixa:abertura:${caixa.id}`,
+      origem: "novo",
+      tipo: "abertura_caixa",
+      statusHistorico: "confirmado",
+      id: caixa.id,
+      total: caixa.fundoInicialCentavos / 100,
+      totalCentavos: caixa.fundoInicialCentavos,
+      descontoValor: null,
+      descontoPercentual: null,
+      totalFinal: caixa.fundoInicialCentavos / 100,
+      formaPagamento: null,
+      formaPagamentoLabel: "Abertura de caixa",
+      valorRecebido: null,
+      troco: null,
+      createdAt: iso(caixa.abertaAt),
+      itens: [],
+      detalhes: [{ label: "Data operacional", value: caixa.dataOperacional }, { label: "Fundo inicial", value: String(caixa.fundoInicialCentavos) }],
+    });
+    if (caixa.fechadaAt) {
+      const agrupadas = new Map<string, { formaPagamento: FormaPagamento; tipoCartao: "debito" | "credito" | null; valorCentavos: number }>();
+      for (const pagamento of recebimentos.filter((item) => item.caixaId === caixa.id && item.status === "confirmado")) {
+        for (const parcela of parcelasPorRecebimento.get(pagamento.id) ?? []) {
+          const chave = `${parcela.formaPagamento}:${parcela.tipoCartao ?? ""}`;
+          const anterior = agrupadas.get(chave);
+          agrupadas.set(chave, { formaPagamento: parcela.formaPagamento, tipoCartao: parcela.tipoCartao, valorCentavos: somarCentavosHistorico(anterior?.valorCentavos ?? 0, parcela.valorCentavos) });
+        }
+      }
+      const parcelasFechamento = [...agrupadas.values()];
+      const recebido = parcelasFechamento.reduce((total, parcela) => somarCentavosHistorico(total, parcela.valorCentavos), 0);
+      registros.push({
+        historicoId: `caixa:fechamento:${caixa.id}`,
+        origem: "novo",
+        tipo: "fechamento_caixa",
+        statusHistorico: "confirmado",
+        id: caixa.id,
+        total: recebido / 100,
+        totalCentavos: recebido,
+        descontoValor: null,
+        descontoPercentual: null,
+        totalFinal: recebido / 100,
+        formaPagamento: "misto",
+        formaPagamentoLabel: "Fechamento de caixa",
+        valorRecebido: null,
+        troco: null,
+        createdAt: iso(caixa.fechadaAt),
+        itens: [],
+        parcelas: parcelasFechamento,
+        detalhes: [{ label: "Data operacional", value: caixa.dataOperacional }],
+      });
+    }
   }
 
   return ordenarEFiltrarHistorico(registros, filtros);

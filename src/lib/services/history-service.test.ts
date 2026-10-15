@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { eq } from "drizzle-orm";
 import { createTestDb } from "../../test/create-test-db";
-import { caixaSessao, cliente, comanda, comandaLancamento, consumo, consumoItem, produto, rateio, recebimento, recebimentoParcela, venda, vendaItem } from "../../db/schema";
+import { caixaSessao, cliente, comanda, comandaLancamento, consumo, consumoItem, produto, rateio, recebimento, recebimentoParcela, venda, vendaItem } from "../../db/schema.postgres";
 import { calcularSaldosDebitos, listarHistorico, ordenarEFiltrarHistorico, somarCentavosHistorico, type RegistroHistorico } from "./history-service";
 
 function registro(parcial: Partial<RegistroHistorico> & Pick<RegistroHistorico, "historicoId" | "origem" | "createdAt" | "totalCentavos">): RegistroHistorico {
@@ -73,30 +73,30 @@ test("retira do rateio contábil um lançamento e seu estorno", () => {
   assert.equal(saldos.has(1), false);
 });
 
-test("adaptador integra legado, rateio imediato, débito e recebimento parcial sem duplicar valores", () => {
-  const f = createTestDb();
+test("adaptador integra legado, rateio imediato, débito e recebimento parcial sem duplicar valores", async () => {
+  const f = await createTestDb();
   try {
-    const p = f.db.insert(produto).values({ nome: "Litrão", preco: 10, tipoEstoque: "unidade" }).returning().get();
-    const antiga = f.db.insert(venda).values({ total: 10, totalFinal: 10, formaPagamento: "pix", createdAt: new Date("2026-10-01T15:00:00Z") }).returning().get();
-    f.db.insert(vendaItem).values({ vendaId: antiga.id, produtoId: p.id, nomeProduto: p.nome, quantidade: 1, precoUnitario: 10, subtotal: 10 }).run();
+    const [p] = await f.db.insert(produto).values({ nome: "Litrão", preco: 10, tipoEstoque: "unidade" }).returning();
+    const [antiga] = await f.db.insert(venda).values({ total: 10, totalFinal: 10, formaPagamento: "pix", createdAt: new Date("2026-10-01T15:00:00Z") }).returning();
+    await f.db.insert(vendaItem).values({ vendaId: antiga!.id, produtoId: p!.id, nomeProduto: p!.nome, quantidade: 1, precoUnitario: 10, subtotal: 10 });
 
-    const caixa = f.db.insert(caixaSessao).values({ dataOperacional: "2026-10-02", fundoInicialCentavos: 0, abertaAt: new Date("2026-10-02T12:00:00Z") }).returning().get();
-    const pessoa = f.db.insert(cliente).values({ nome: "Bruno" }).returning().get();
-    const conta = f.db.insert(comanda).values({ identificador: "Bruno", clienteId: pessoa.id, total: 3 }).returning().get();
-    const novo = f.db.insert(consumo).values({ caixaId: caixa.id, idempotencyKey: "hist-split", totalBrutoCentavos: 1000, totalFinalCentavos: 1000, createdAt: new Date("2026-10-02T15:00:00Z") }).returning().get();
-    const item = f.db.insert(consumoItem).values({ consumoId: novo.id, produtoId: p.id, nomeProduto: p.nome, quantidade: 1, precoUnitarioCentavos: 1000, subtotalCentavos: 1000 }).returning().get();
-    const debito = f.db.insert(comandaLancamento).values({ comandaId: conta.id, tipo: "debito", valorCentavos: 500, descricao: "Metade", origemTipo: "consumo", origemId: novo.id }).returning().get();
-    f.db.insert(rateio).values([
-      { consumoItemId: item.id, destino: "pagamento_imediato", valorCentavos: 500 },
-      { consumoItemId: item.id, destino: "comanda", valorCentavos: 500, comandaId: conta.id, comandaLancamentoId: debito.id },
-    ]).run();
-    const imediato = f.db.insert(recebimento).values({ caixaId: caixa.id, consumoId: novo.id, idempotencyKey: "hist-imediato", totalCentavos: 500, createdAt: new Date("2026-10-02T15:00:00Z") }).returning().get();
-    f.db.insert(recebimentoParcela).values({ recebimentoId: imediato.id, formaPagamento: "pix", valorCentavos: 500 }).run();
-    const parcial = f.db.insert(recebimento).values({ caixaId: caixa.id, comandaId: conta.id, idempotencyKey: "hist-parcial", totalCentavos: 200, createdAt: new Date("2026-10-03T15:00:00Z") }).returning().get();
-    f.db.insert(recebimentoParcela).values({ recebimentoId: parcial.id, formaPagamento: "dinheiro", valorCentavos: 200 }).run();
-    const creditoParcial = f.db.insert(comandaLancamento).values({ comandaId: conta.id, tipo: "credito", valorCentavos: 200, descricao: "Parcial", origemTipo: "recebimento", origemId: parcial.id }).returning().get();
+    const [caixa] = await f.db.insert(caixaSessao).values({ dataOperacional: "2026-10-02", fundoInicialCentavos: 0, abertaAt: new Date("2026-10-02T12:00:00Z") }).returning();
+    const [pessoa] = await f.db.insert(cliente).values({ nome: "Bruno" }).returning();
+    const [conta] = await f.db.insert(comanda).values({ identificador: "Bruno", clienteId: pessoa!.id, total: 3 }).returning();
+    const [novo] = await f.db.insert(consumo).values({ caixaId: caixa!.id, idempotencyKey: "hist-split", totalBrutoCentavos: 1000, totalFinalCentavos: 1000, createdAt: new Date("2026-10-02T15:00:00Z") }).returning();
+    const [item] = await f.db.insert(consumoItem).values({ consumoId: novo!.id, produtoId: p!.id, nomeProduto: p!.nome, quantidade: 1, precoUnitarioCentavos: 1000, subtotalCentavos: 1000 }).returning();
+    const [debito] = await f.db.insert(comandaLancamento).values({ comandaId: conta!.id, tipo: "debito", valorCentavos: 500, descricao: "Metade", origemTipo: "consumo", origemId: novo!.id }).returning();
+    await f.db.insert(rateio).values([
+      { consumoItemId: item!.id, destino: "pagamento_imediato", valorCentavos: 500 },
+      { consumoItemId: item!.id, destino: "comanda", valorCentavos: 500, comandaId: conta!.id, comandaLancamentoId: debito!.id },
+    ]);
+    const [imediato] = await f.db.insert(recebimento).values({ caixaId: caixa!.id, consumoId: novo!.id, idempotencyKey: "hist-imediato", totalCentavos: 500, createdAt: new Date("2026-10-02T15:00:00Z") }).returning();
+    await f.db.insert(recebimentoParcela).values({ recebimentoId: imediato!.id, formaPagamento: "pix", valorCentavos: 500 });
+    const [parcial] = await f.db.insert(recebimento).values({ caixaId: caixa!.id, comandaId: conta!.id, idempotencyKey: "hist-parcial", totalCentavos: 200, createdAt: new Date("2026-10-03T15:00:00Z") }).returning();
+    await f.db.insert(recebimentoParcela).values({ recebimentoId: parcial!.id, formaPagamento: "dinheiro", valorCentavos: 200 });
+    const [creditoParcial] = await f.db.insert(comandaLancamento).values({ comandaId: conta!.id, tipo: "credito", valorCentavos: 200, descricao: "Parcial", origemTipo: "recebimento", origemId: parcial!.id }).returning();
 
-    const historico = listarHistorico({ limit: 20 }, f.db);
+    const historico = await listarHistorico({ limit: 20 }, f.db);
     assert.equal(historico.filter((registro) => registro.origem === "legado").length, 1);
     const vendaImediata = historico.find((registro) => registro.historicoId === `novo:recebimento:${imediato.id}`)!;
     const atividade = historico.find((registro) => registro.historicoId === `novo:debito:${novo.id}`)!;
@@ -112,11 +112,11 @@ test("adaptador integra legado, rateio imediato, débito e recebimento parcial s
     assert.match(pagamento.createdAt, /^2026-10-03/);
     assert.equal(pagamento.saldoRestanteCentavos, 300);
 
-    f.db.update(recebimento).set({ status: "estornado" }).where(eq(recebimento.id, parcial.id)).run();
-    f.db.insert(comandaLancamento).values({ comandaId: conta.id, tipo: "debito", valorCentavos: 200, descricao: "Estorno parcial", origemTipo: "estorno_recebimento", origemId: parcial.id, estornaLancamentoId: creditoParcial.id }).run();
-    const aposEstorno = listarHistorico({ status: "estornado" }, f.db);
-    assert.equal(aposEstorno.some((registro) => registro.historicoId === `novo:recebimento:${parcial.id}`), true);
+    await f.db.update(recebimento).set({ status: "estornado" }).where(eq(recebimento.id, parcial!.id));
+    await f.db.insert(comandaLancamento).values({ comandaId: conta!.id, tipo: "debito", valorCentavos: 200, descricao: "Estorno parcial", origemTipo: "estorno_recebimento", origemId: parcial!.id, estornaLancamentoId: creditoParcial!.id });
+    const aposEstorno = await listarHistorico({ status: "estornado" }, f.db);
+    assert.equal(aposEstorno.some((registro) => registro.historicoId === `novo:recebimento:${parcial!.id}`), true);
   } finally {
-    f.close();
+    await f.close();
   }
 });

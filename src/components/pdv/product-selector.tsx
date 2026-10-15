@@ -11,18 +11,19 @@ import { toast } from "sonner";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { ProdutoForm } from "@/components/produtos/produto-form";
-import { getCategoriaColor, getCategoriaEmoji, formatCurrency, cn } from "@/lib/utils";
-import { Search, Scan, Plus, AlertCircle } from "lucide-react";
+import { getCategoriaColor, formatCurrency, cn } from "@/lib/utils";
+import { Search, Scan, Plus, AlertCircle, Check } from "lucide-react";
 import type { ProdutoAPI } from "@/types";
 import { rotuloPrecoApresentacao } from "@/lib/pdv-checkout";
+import { CategoriaIcon } from "@/components/shared/category-icon";
 
 const CATEGORIAS = [
   { value: "todos", label: "Todos" },
-  { value: "cerveja", label: "🍺 Cerveja" },
-  { value: "copao", label: "🍹 Copão" },
-  { value: "combo", label: "🎯 Combo" },
-  { value: "bebida", label: "🥤 Bebida" },
-  { value: "outro", label: "📦 Outro" },
+  { value: "cerveja", label: "Cerveja" },
+  { value: "copao", label: "Copão" },
+  { value: "combo", label: "Combo" },
+  { value: "bebida", label: "Bebida" },
+  { value: "outro", label: "Outro" },
 ];
 
 interface ProductSelectorProps {
@@ -160,6 +161,7 @@ export function ProductSelector({ comandaId, mutationsEnabled = true }: ProductS
                   : "border-border text-text-muted hover:border-gold/20 hover:text-text-secondary"
               )}
             >
+              {cat.value !== "todos" && <CategoriaIcon categoria={cat.value} className="mr-1 inline size-3.5" aria-hidden="true" />}
               {cat.label}
             </button>
           ))}
@@ -224,7 +226,7 @@ export function ProductSelector({ comandaId, mutationsEnabled = true }: ProductS
                   {/* Added flash overlay */}
                   {wasAdded && (
                     <div className="absolute inset-0 flex items-center justify-center bg-success/10 rounded-xl z-10">
-                      <span className="text-success text-2xl font-bold">✓</span>
+                      <Check className="size-7 text-success" aria-label="Produto adicionado" />
                     </div>
                   )}
 
@@ -237,9 +239,9 @@ export function ProductSelector({ comandaId, mutationsEnabled = true }: ProductS
 
                   {/* Content */}
                   <div className={cn("transition-opacity", (wasAdded || isAdding) ? "opacity-0" : "opacity-100")}>
-                    {/* Emoji + category badge row */}
+                    {/* Category icon + badge row */}
                     <div className="flex items-start justify-between gap-1 mb-1.5">
-                      <span className="text-lg leading-none">{getCategoriaEmoji(produto.categoria)}</span>
+                      <CategoriaIcon categoria={produto.categoria} className="size-4 text-text-muted" aria-hidden="true" />
                       <span className={cn("badge-categoria text-[10px] shrink-0", getCategoriaColor(produto.categoria))}>
                         {produto.categoria}
                       </span>
@@ -254,7 +256,7 @@ export function ProductSelector({ comandaId, mutationsEnabled = true }: ProductS
                     <p className="text-gold font-bold font-mono text-base leading-none">
                       {formatCurrency(produto.preco)}
                     </p></button>
-                    {(produto.apresentacoes ?? []).filter((a) => a.ativo).length > 0 && <div className="flex flex-wrap gap-1 mt-2">{produto.apresentacoes!.filter((a) => a.ativo).map((a) => <button key={a.id} disabled={disabled} onClick={() => handleAddProduct(produto, a.id)} className="text-[10px] px-1.5 py-1 rounded border border-gold/20 text-gold disabled:opacity-40">{rotuloPrecoApresentacao(a.nome, a.precoCentavos, produto.preco)}</button>)}</div>}
+                    {(produto.apresentacoes ?? []).filter((a) => a.ativo).length > 0 && <div className="flex flex-wrap gap-1 mt-2">{produto.apresentacoes!.filter((a) => a.ativo).map((a) => <button key={a.id} disabled={disabled} onClick={() => handleAddProduct(produto, a.id)} className="rounded border border-gold/20 px-1.5 py-1 text-[10px] text-gold transition-colors hover:border-gold hover:bg-gold hover:text-background disabled:opacity-40">{rotuloPrecoApresentacao(a.nome, a.precoCentavos, produto.preco)}</button>)}</div>}
                   </div>
                 </div>
               );

@@ -39,14 +39,15 @@ export async function POST(
         { status: 400 }
       );
     }
-    const cmd = obterExtratoComanda(comandaId);
+    const cmd = await obterExtratoComanda(comandaId);
     if (cmd.comanda.status !== "aberta") return NextResponse.json({ ok: false, code: "COMANDA_INVALIDA", error: "Comanda não está aberta", idempotencyKey }, { status: 409 });
     const resultado = await finalizarConsumo({
       idempotencyKey: parsed.data.idempotencyKey,
       itens: [{ produtoId: parsed.data.produtoId, apresentacaoId: parsed.data.apresentacaoId, quantidade: parsed.data.quantidade, comandaIntegralId: comandaId }],
       parcelas: [], confirmacoes: parsed.data.confirmacoes,
     });
-    return NextResponse.json({ ok: true, data: { consumo: resultado, extrato: obterExtratoComanda(comandaId), total: obterExtratoComanda(comandaId).saldoCentavos / 100 }, idempotencyKey: parsed.data.idempotencyKey }, { status: 201 });
+    const extrato = await obterExtratoComanda(comandaId);
+    return NextResponse.json({ ok: true, data: { consumo: resultado, extrato, total: extrato.saldoCentavos / 100 }, idempotencyKey: parsed.data.idempotencyKey }, { status: 201 });
   } catch (error) {
     if (error instanceof Error && error.message === "Unauthorized") {
       return NextResponse.json({ error: "Não autorizado" }, { status: 401 });
@@ -74,7 +75,7 @@ export async function DELETE(
 
     if (lancamentoId) {
       if (!removeAll) return NextResponse.json({ code: "REMOCAO_INTEGRAL_OBRIGATORIA", error: "Snapshot de consumo só pode ser removido por inteiro." }, { status: 400 });
-      const extrato = removerCobranca(Number(id), Number(lancamentoId));
+      const extrato = await removerCobranca(Number(id), Number(lancamentoId));
       return NextResponse.json({ data: { extrato, total: extrato.saldoCentavos / 100 } });
     }
 
@@ -82,7 +83,7 @@ export async function DELETE(
       return NextResponse.json({ error: "itemId é obrigatório" }, { status: 400 });
     }
 
-    return NextResponse.json({ data: removerItemLegado(Number(id), Number(itemId), removeAll) });
+    return NextResponse.json({ data: await removerItemLegado(Number(id), Number(itemId), removeAll) });
   } catch (error) {
     if (error instanceof Error && error.message === "Unauthorized") {
       return NextResponse.json({ error: "Não autorizado" }, { status: 401 });

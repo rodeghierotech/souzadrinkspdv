@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { db } from "@/db";
-import { comanda } from "@/db/schema";
+import { obterDbPostgres } from "@/db/postgres";
+import { comanda } from "@/db/schema.postgres";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { auth } from "@/lib/auth";
@@ -14,7 +14,7 @@ async function checkAuth() {
 }
 
 async function getComandaComItens(id: number) {
-  const found = await db
+  const found = await obterDbPostgres()
     .select()
     .from(comanda)
     .where(eq(comanda.id, id))
@@ -22,8 +22,8 @@ async function getComandaComItens(id: number) {
 
   if (!found[0]) return null;
 
-  const extrato = obterExtratoComanda(id);
-  return { ...found[0], total: extrato.saldoCentavos / 100, saldoCentavos: extrato.saldoCentavos, cliente: extrato.cliente, lancamentos: extrato.lancamentos, itens: obterItensComanda(id) };
+  const extrato = await obterExtratoComanda(id);
+  return { ...found[0], total: extrato.saldoCentavos / 100, saldoCentavos: extrato.saldoCentavos, cliente: extrato.cliente, lancamentos: extrato.lancamentos, itens: await obterItensComanda(id) };
 }
 
 export async function GET(
@@ -74,11 +74,11 @@ export async function PUT(
     }
 
     if (parsed.data.status === "cancelada") {
-      const cancelada = cancelarComanda(Number(id));
+      const cancelada = await cancelarComanda(Number(id));
       return NextResponse.json({ data: { ...cancelada.comanda, saldoCentavos: 0, cliente: cancelada.cliente, lancamentos: cancelada.lancamentos, itens: [] } });
     }
 
-    if (parsed.data.status === "fechada" && obterExtratoComanda(Number(id)).saldoCentavos !== 0) {
+    if (parsed.data.status === "fechada" && (await obterExtratoComanda(Number(id))).saldoCentavos !== 0) {
       return NextResponse.json({ code: "SALDO_PENDENTE", error: "A comanda só pode ser fechada com saldo zero" }, { status: 409 });
     }
     const updateData: Record<string, any> = { ...parsed.data };
@@ -87,7 +87,7 @@ export async function PUT(
       updateData.fechadaAt = new Date();
     }
 
-    const [updated] = await db
+    const [updated] = await obterDbPostgres()
       .update(comanda)
       .set(updateData)
       .where(eq(comanda.id, Number(id)))
@@ -117,7 +117,7 @@ export async function DELETE(
     await checkAuth();
     const { id } = await params;
 
-    const cancelada = cancelarComanda(Number(id));
+    const cancelada = await cancelarComanda(Number(id));
     return NextResponse.json({ data: cancelada.comanda });
   } catch (error) {
     if (error instanceof Error && error.message === "Unauthorized") {

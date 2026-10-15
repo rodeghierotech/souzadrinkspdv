@@ -117,8 +117,8 @@ function buildHTML(dados: DadosComprovante): string {
 </head>
 <body>
   <div class="center">
-    <div class="title">SANTA ADEGA</div>
-    <div class="subtitle">Bebidas &amp; Conveniência</div>
+    <div class="title">SOUZA DRINKS</div>
+    <div class="subtitle">&amp; Conveniência</div>
   </div>
 
   <div class="hr-dash"></div>
@@ -189,7 +189,7 @@ function buildHTML(dados: DadosComprovante): string {
   <div class="hr-solid"></div>
   <div class="center footer">
     <div>Obrigado pela preferência!</div>
-    <div>Volte sempre — Santa Adega</div>
+    <div>Volte sempre — SOUZA DRINKS</div>
   </div>
 </body>
 </html>`;

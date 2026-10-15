@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { BarChart3 } from "lucide-react";
 import { Input } from "@/components/ui/input";
-import { ExpenseForm } from "@/components/financeiro/expense-form";
+import { ExpenseCreateDialog, ExpenseEditDialog } from "@/components/financeiro/expense-form";
 import { ExpenseTable } from "@/components/financeiro/expense-table";
 import { MonthlySummary } from "@/components/financeiro/monthly-summary";
 import { PendingCommands } from "@/components/financeiro/pending-commands";
@@ -22,7 +22,8 @@ export default function FinanceiroPage() {
     {(resumo.error || despesas.error) && <p role="alert" className="text-sm text-danger">{(resumo.error || despesas.error) instanceof Error ? (resumo.error || despesas.error)?.message : "Erro ao carregar financeiro"}</p>}
     {resumo.isLoading && <p className="text-sm text-text-muted">Carregando resultado...</p>}
     {resumo.data && <><MonthlySummary resumo={resumo.data} /><PendingCommands totalCentavos={resumo.data.pendenteComandasCentavos} /></>}
-    <ExpenseForm editar={editar} dataPadrao={mes === mesAtual() ? diaAtual() : `${mes}-01`} aoTerminar={() => setEditar(null)} />
+    <ExpenseCreateDialog dataPadrao={mes === mesAtual() ? diaAtual() : `${mes}-01`} />
     {despesas.isLoading ? <p className="text-sm text-text-muted">Carregando despesas...</p> : <ExpenseTable despesas={despesas.data ?? []} editar={setEditar} />}
+    <ExpenseEditDialog editar={editar} dataPadrao={mes === mesAtual() ? diaAtual() : `${mes}-01`} aoTerminar={() => setEditar(null)} />
   </div>;
 }

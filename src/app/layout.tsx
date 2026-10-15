@@ -1,12 +1,12 @@
 import type { Metadata } from "next";
 import "./globals.css";
 import { Providers } from "@/components/providers";
-import { Toaster } from "sonner";
+import { BRAND_FULL_NAME, BRAND_LOGO_PATH } from "@/lib/brand";
 
 export const metadata: Metadata = {
-  title: "Santa Adega PDV",
-  description: "Sistema de ponto de venda - Santa Adega",
-  icons: { icon: "/favicon.ico" },
+  title: `${BRAND_FULL_NAME} | PDV`,
+  description: `Sistema de ponto de venda — ${BRAND_FULL_NAME}`,
+  icons: { icon: BRAND_LOGO_PATH },
 };
 
 export default function RootLayout({
@@ -31,17 +31,6 @@ export default function RootLayout({
       <body className="bg-background text-text-primary antialiased font-['Inter']">
         <Providers>
           {children}
-          <Toaster
-            theme="dark"
-            position="bottom-right"
-            toastOptions={{
-              style: {
-                background: "#1a1a1a",
-                border: "1px solid rgba(201, 168, 76, 0.25)",
-                color: "#F5F0E0",
-              },
-            }}
-          />
         </Providers>
       </body>
     </html>

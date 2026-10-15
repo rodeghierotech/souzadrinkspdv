@@ -1,3 +1,4 @@
+import { gerarUuidSeguro } from "./browser-safe";
 import type { ConfirmacaoEstoque } from "./domain/inventory";
 
 export type RascunhoItemComanda = {
@@ -27,7 +28,7 @@ export function urlRemocaoConsumoComanda(comandaId: number, lancamentoId: number
 export function prepararTentativaItemComanda(
   rascunho: RascunhoItemComanda,
   tentativas: TentativasItemComanda,
-  gerarChave: () => string = () => crypto.randomUUID(),
+  gerarChave: () => string = gerarUuidSeguro,
   agora = Date.now()
 ): TentativaItemComanda {
   limparTentativasItemComanda(tentativas, agora);

@@ -1,3 +1,5 @@
+import { gerarUuidSeguro } from "./browser-safe";
+
 export type TentativaVenda<T extends object> = {
   assinatura: string;
   variaveis: T & { idempotencyKey: string };
@@ -14,7 +16,7 @@ function snapshot<T>(valor: T): T {
 export function prepararTentativaVenda<T extends object>(
   rascunho: T,
   anterior: TentativaVenda<T> | null,
-  gerarChave: () => string = () => crypto.randomUUID()
+  gerarChave: () => string = gerarUuidSeguro
 ): TentativaVenda<T> {
   const assinatura = JSON.stringify(rascunho);
   if (anterior?.assinatura === assinatura) return anterior;

@@ -1,4 +1,4 @@
-import type { NovoProduto, Produto } from "./schema";
+import type { NovoProduto, Produto } from "./schema.postgres";
 
 export function metadadosAusentesDoExemplo(existente: Produto, exemplo: NovoProduto): Partial<NovoProduto> {
   const metadados: Partial<NovoProduto> = {};

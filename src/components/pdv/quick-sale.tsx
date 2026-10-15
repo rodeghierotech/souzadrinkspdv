@@ -19,7 +19,7 @@ import {
   melhorPromocaoPara,
   aplicarPromocao,
 } from "@/hooks/use-promocoes";
-import type { FormaPagamento } from "@/db/schema";
+import type { FormaPagamento, TipoCartao } from "@/db/schema.postgres";
 import { ReceiptModal } from "@/components/pdv/receipt-modal";
 import { DiscountModal } from "@/components/pdv/discount-modal";
 import { QuantityControl } from "@/components/ui/quantity-control";
@@ -29,11 +29,10 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { useBarcodeScanner } from "@/hooks/use-barcode";
 import {
   formatCurrency,
-  getCategoriaEmoji,
   cn,
 } from "@/lib/utils";
 import {
-  ShoppingCart, Trash2, Search, Scan,
+  ShoppingCart, Trash2, Search,
   CreditCard, Banknote, Smartphone, CheckCircle,
   AlertCircle, RotateCcw, Tag, X, Flame,
   ArrowLeft,
@@ -43,21 +42,27 @@ import type { ProdutoAPI } from "@/types";
 import { prepararTentativaVenda, type TentativaVenda } from "@/lib/sales-request";
 import { useCaixaAtual } from "@/hooks/use-caixa";
 import { useComandasAbertas } from "@/hooks/use-comandas";
-import { alocarPartesNosItens, rotuloPrecoApresentacao } from "@/lib/pdv-checkout";
+import { alocarPartesNosItens, somarQuantidadesPorProduto } from "@/lib/pdv-checkout";
 import { SplitSaleModal, type SplitCheckoutDraft } from "./split-sale-modal";
 import { StockConfirmationModal } from "./stock-confirmation-modal";
 import type { ConfirmacaoEstoque } from "@/lib/domain/inventory";
 import Link from "next/link";
+import { QuickSaleHeader } from "./quick-sale-header";
+import { QuickSaleCatalog } from "./quick-sale-catalog";
+import { QuickSaleCart } from "./quick-sale-cart";
+import { QuickSaleReview } from "./quick-sale-review";
+import { QuickSaleReviewBar } from "./quick-sale-review-bar";
+import { produtoUnicoParaBusca } from "./quick-sale-catalog-state";
 
 // ─── Constantes ───────────────────────────────────────────────────────────────
 
 const CATEGORIAS = [
   { value: "todos", label: "Todos" },
-  { value: "cerveja", label: "🍺 Cerveja" },
-  { value: "copao", label: "🍹 Copão" },
-  { value: "combo", label: "🎯 Combo" },
-  { value: "bebida", label: "🥤 Bebida" },
-  { value: "outro", label: "📦 Outro" },
+  { value: "cerveja", label: "Cerveja" },
+  { value: "copao", label: "Copão" },
+  { value: "combo", label: "Combo" },
+  { value: "bebida", label: "Bebida" },
+  { value: "outro", label: "Outro" },
 ];
 
 const FORMAS: { value: FormaPagamento; label: string; icon: React.ElementType }[] = [
@@ -80,6 +85,7 @@ export function QuickSale() {
   const [desconto, setDesconto] = useState<DescontoState | null>(null);
   const [showDiscountModal, setShowDiscountModal] = useState(false);
   const [formaPagamento, setFormaPagamento] = useState<FormaPagamento>("dinheiro");
+  const [tipoCartao, setTipoCartao] = useState<TipoCartao | null>(null);
   const [valorRecebidoRaw, setValorRecebidoRaw] = useState<string>("");
   const [lastAdded, setLastAdded] = useState<number | null>(null);
   const [receiptVenda, setReceiptVenda] = useState<VendaAPI | null>(null);
@@ -96,11 +102,11 @@ export function QuickSale() {
   // ── Mobile: tab ativo ──
   // "produtos" = grid de produtos, "carrinho" = sacola + pagamento
   const [mobileTab, setMobileTab] = useState<"produtos" | "carrinho">("produtos");
+  const [etapa, setEtapa] = useState<"produtos" | "revisao">("produtos");
 
   // ── Produtos ──
   const [search, setSearch] = useState("");
   const [categoria, setCategoria] = useState("todos");
-  const searchRef = useRef<HTMLInputElement>(null);
 
   const { data: produtos = [], isLoading, isError: produtosErro, refetch: refetchProdutos } = useProdutos({
     search: search || undefined,
@@ -116,6 +122,7 @@ export function QuickSale() {
   // ── Valores derivados ──────────────────────────────────────────────────────
   const subtotal   = calcSubtotal(cart);
   const totalItens = cart.reduce((a, i) => a + i.quantidade, 0);
+  const quantidadesNoCarrinho = somarQuantidadesPorProduto(cart);
 
   const { valorDesconto, totalFinal } = desconto
     ? calcDescontoPreview(subtotal, desconto)
@@ -137,6 +144,7 @@ export function QuickSale() {
     && !isNaN(valorRecebido) && valorRecebido < totalFinal;
 
   const podeFinalizar = caixaAberto && cart.length > 0 &&
+    (formaPagamento !== "cartao" || tipoCartao !== null) &&
     (formaPagamento !== "dinheiro" || (!isNaN(valorRecebido) && valorRecebido >= totalFinal));
 
   // ── Ações do carrinho ──────────────────────────────────────────────────────
@@ -172,7 +180,7 @@ export function QuickSale() {
 
     if (promo) {
       const { valorDesconto: vd } = aplicarPromocao(precoBase, promo);
-      toast.success(`🔥 ${promo.nome} — -${formatCurrency(vd)} em ${produto.nome}`,
+      toast.success(`${promo.nome} — -${formatCurrency(vd)} em ${produto.nome}`,
         { duration: 1800, position: "bottom-center" });
     } else {
       toast.success(`+1 ${produto.nome}`, { duration: 1000, position: "bottom-center" });
@@ -189,14 +197,19 @@ export function QuickSale() {
   }, []);
 
   const decreaseQty = useCallback((cartKey: string) => {
-    setCart((prev) =>
-      prev.map((i) => i.cartKey === cartKey ? { ...i, quantidade: i.quantidade - 1 } : i)
-         .filter((i) => i.quantidade > 0)
-    );
+    setCart((prev) => {
+      const next = prev.map((i) => i.cartKey === cartKey ? { ...i, quantidade: i.quantidade - 1 } : i).filter((i) => i.quantidade > 0);
+      if (next.length === 0) setEtapa("produtos");
+      return next;
+    });
   }, []);
 
   const removeFromCart = useCallback((cartKey: string) => {
-    setCart((prev) => prev.filter((i) => i.cartKey !== cartKey));
+    setCart((prev) => {
+      const next = prev.filter((i) => i.cartKey !== cartKey);
+      if (next.length === 0) setEtapa("produtos");
+      return next;
+    });
   }, []);
 
   const clearCart = useCallback(() => {
@@ -208,6 +221,8 @@ export function QuickSale() {
     setDesconto(null);
     setValorRecebidoRaw("");
     setFormaPagamento("dinheiro");
+    setTipoCartao(null);
+    setEtapa("produtos");
   }, []);
 
   // ── Barcode ────────────────────────────────────────────────────────────────
@@ -237,7 +252,7 @@ export function QuickSale() {
       const totalCentavos = atual.totalFinalCentavos;
       await handleSplit({
         partes: [{ id: "imediato", valorCentavos: totalCentavos, destino: { tipo: "imediato", label: "Pagamento imediato" } }],
-        parcelas: totalCentavos ? [{ formaPagamento, valorCentavos: totalCentavos }] : [],
+        parcelas: totalCentavos ? [{ formaPagamento, ...(formaPagamento === "cartao" && tipoCartao ? { tipoCartao } : {}), valorCentavos: totalCentavos }] : [],
         ...(formaPagamento === "dinheiro" && !isNaN(valorRecebido) ? { valorRecebidoDinheiroCentavos: Math.round(valorRecebido * 100) } : {}),
       });
       return;
@@ -246,6 +261,7 @@ export function QuickSale() {
       const payload: VendaPayload = {
         itens: cart.map((i) => ({ produtoId: i.produtoId, quantidade: i.quantidade })),
         formaPagamento,
+        ...(formaPagamento === "cartao" && tipoCartao ? { tipoCartao } : {}),
         ...(formaPagamento === "dinheiro" && !isNaN(valorRecebido) ? { valorRecebido } : {}),
         ...(desconto?.tipo === "valor" ? { descontoValor: parseFloat(desconto.valor.replace(",", ".")) } : {}),
         ...(desconto?.tipo === "percentual" ? { descontoPercentual: parseFloat(desconto.valor.replace(",", ".")) } : {}),
@@ -258,7 +274,7 @@ export function QuickSale() {
       setShowReceipt(true);
       clearCart();
       setMobileTab("produtos");
-      toast.success("Venda registrada! 🎉");
+      toast.success("Venda registrada com sucesso.");
     } catch (err) {
       if (err instanceof ErroVendaApi && err.status === 409 && err.confirmacoes?.length) {
         setPedidoPendente(tentativaRef.current!.variaveis);
@@ -337,130 +353,38 @@ export function QuickSale() {
     [promocoesAtivas]
   );
 
+  const confirmarBusca = useCallback(() => {
+    const produto = produtoUnicoParaBusca(produtos, search);
+    if (!produto) {
+      if (search.trim()) toast.info("Refine a busca para selecionar apenas um produto.");
+      return;
+    }
+    addToCart(produto);
+    setSearch("");
+  }, [addToCart, produtos, search]);
+
   // ─── Seção do Grid de Produtos ────────────────────────────────────────────
   const ProdutosPanel = (
-    <div className="flex flex-col h-full overflow-hidden">
-      {/* Busca + filtros */}
-      <div className="p-3 border-b border-border space-y-2 shrink-0">
-        <div className="relative">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-text-muted" />
-          <Input
-            ref={searchRef}
-            className="pl-9 pr-9 h-10"
-            placeholder="Buscar ou escanear código..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
-          <Scan className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-text-muted" />
-        </div>
-        <div className="flex gap-1.5 overflow-x-auto no-scrollbar">
-          {CATEGORIAS.map((cat) => (
-            <button
-              key={cat.value}
-              onClick={() => setCategoria(cat.value)}
-              className={cn(
-                "text-xs px-3 py-1.5 rounded-full border whitespace-nowrap transition-all shrink-0 font-medium",
-                categoria === cat.value
-                  ? "bg-gold/15 border-gold/40 text-gold"
-                  : "border-border text-text-muted hover:border-gold/20 hover:text-text-secondary"
-              )}
-            >
-              {cat.label}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      {/* Grid de produtos */}
-      <div className="flex-1 overflow-y-auto p-3">
-        {isLoading ? (
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-            {Array.from({ length: 9 }).map((_, i) => (
-              <div key={i} className="h-[90px] rounded-xl bg-surface-elevated border border-border shimmer-bg" />
-            ))}
-          </div>
-        ) : produtosErro ? (
-          <div className="flex flex-col items-center justify-center h-40 text-center gap-3"><AlertCircle className="w-8 h-8 text-danger/40" /><p className="text-text-muted text-sm">Erro ao carregar produtos</p><Button variant="outline" size="sm" onClick={() => refetchProdutos()}>Tentar novamente</Button></div>
-        ) : produtos.length === 0 ? (
-          <div className="flex flex-col items-center justify-center h-40 text-center">
-            <p className="text-text-muted text-sm">
-              {search ? `Sem resultados para "${search}"` : "Nenhum produto cadastrado"}
-            </p>
-          </div>
-        ) : (
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-            {produtos.map((produto) => {
-              const inCart   = cart.find((i) => i.produtoId === produto.id);
-              const wasAdded = lastAdded === produto.id;
-              const promo    = getPromocaoProduto(produto);
-              const precoFinal = promo ? aplicarPromocao(produto.preco, promo).precoFinal : null;
-
-              return (
-                <div
-                  key={produto.id}
-                  className={cn(
-                    "relative p-3 rounded-xl border text-left transition-all duration-150 overflow-hidden",
-                    "focus:outline-none active:scale-95",
-                    wasAdded
-                      ? "bg-success/10 border-success/40"
-                      : promo
-                      ? "bg-orange-500/5 border-orange-500/30 hover:bg-orange-500/10"
-                      : inCart
-                      ? "bg-gold/8 border-gold/30"
-                      : "bg-surface-elevated border-border hover:border-gold/25 hover:bg-surface-hover"
-                  )}
-                >
-                  {wasAdded && (
-                    <div className="absolute inset-0 flex items-center justify-center bg-success/10 rounded-xl z-10">
-                      <span className="text-success text-2xl font-bold">✓</span>
-                    </div>
-                  )}
-                  <div className={cn("transition-opacity", wasAdded ? "opacity-0" : "opacity-100")}>
-                    <div className="flex items-start justify-between gap-1 mb-1.5">
-                      <span className="text-lg leading-none">{getCategoriaEmoji(produto.categoria)}</span>
-                      <div className="flex items-center gap-1">
-                        {promo && (
-                          <span className="text-[10px] bg-orange-500/15 border border-orange-500/30 text-orange-400 px-1 py-0.5 rounded-full leading-none flex items-center gap-0.5 font-medium">
-                            <Flame className="w-2.5 h-2.5" />Promo
-                          </span>
-                        )}
-                        {inCart && (
-                          <span className="text-[10px] bg-gold text-background font-bold px-1.5 py-0.5 rounded-full leading-none">
-                            {inCart.quantidade}
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                    <button className="w-full text-left" onClick={() => addToCart(produto)}><p className="text-text-primary text-xs font-semibold leading-tight line-clamp-2 mb-2 min-h-[2.4em]">
-                      {produto.nome}
-                    </p>
-                    {promo && precoFinal ? (
-                      <div>
-                        <p className="text-text-muted text-[11px] line-through leading-none mb-0.5">
-                          {formatCurrency(produto.preco)}
-                        </p>
-                        <p className="text-orange-400 font-bold font-mono text-base leading-none">
-                          {formatCurrency(precoFinal)}
-                        </p>
-                      </div>
-                    ) : (
-                      <p className="text-gold font-bold font-mono text-base leading-none">
-                        {formatCurrency(produto.preco)}
-                      </p>
-                    )}</button>
-                    {(produto.apresentacoes ?? []).filter((a) => a.ativo).length > 0 && <div className="flex flex-wrap gap-1 mt-2">{produto.apresentacoes!.filter((a) => a.ativo).map((a) => <button key={a.id} onClick={() => addToCart(produto, a.id)} className="text-[10px] px-1.5 py-1 rounded border border-gold/20 text-gold hover:bg-gold/10">{rotuloPrecoApresentacao(a.nome, a.precoCentavos, produto.preco)}</button>)}</div>}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </div>
-    </div>
+    <QuickSaleCatalog
+      busca={search}
+      categoria={categoria}
+      categorias={CATEGORIAS}
+      produtos={produtos}
+      loading={isLoading}
+      error={produtosErro}
+      recentlyAddedId={lastAdded}
+      quantidadesNoCarrinho={quantidadesNoCarrinho}
+      onBuscaChange={setSearch}
+      onCategoriaChange={setCategoria}
+      onConfirmarBusca={confirmarBusca}
+      onAdd={addToCart}
+      onRetry={() => refetchProdutos()}
+      getPromocao={getPromocaoProduto}
+    />
   );
 
   // ─── Seção do Carrinho + Pagamento ────────────────────────────────────────
-  const CarrinhoPanel = (
+  const LegacyCarrinhoPanel = (
     <div className="flex flex-col h-full overflow-hidden bg-surface">
       {!caixaLoading && !caixaAberto && <div className="px-3 py-2.5 bg-danger/8 border-b border-danger/20 text-xs text-danger">
         Caixa fechado. Você pode montar o carrinho, mas precisa <Link href="/caixa" className="font-semibold underline">abrir o caixa</Link> para registrar a venda.
@@ -624,7 +548,7 @@ export function QuickSale() {
             {FORMAS.map(({ value, label, icon: Icon }) => (
               <button
                 key={value}
-                onClick={() => { setFormaPagamento(value); setValorRecebidoRaw(""); }}
+                onClick={() => { setFormaPagamento(value); setTipoCartao(value === "cartao" ? tipoCartao : null); setValorRecebidoRaw(""); }}
                 className={cn(
                   "flex flex-col items-center gap-1 py-2.5 rounded-lg border text-xs font-medium transition-all",
                   formaPagamento === value
@@ -637,6 +561,16 @@ export function QuickSale() {
               </button>
             ))}
           </div>
+
+        {formaPagamento === "cartao" && (
+          <div className="space-y-1.5">
+            <p className="text-text-muted text-xs uppercase tracking-wide font-medium">Modalidade do cartão</p>
+            <div className="grid grid-cols-2 gap-2">
+              {(["debito", "credito"] as const).map((modalidade) => <button key={modalidade} type="button" onClick={() => setTipoCartao(modalidade)} className={cn("rounded-lg border px-3 py-2 text-sm font-medium transition-colors", tipoCartao === modalidade ? "border-gold/50 bg-gold/10 text-gold" : "border-border text-text-secondary hover:border-gold/30")}>{modalidade === "debito" ? "Débito" : "Crédito"}</button>)}
+            </div>
+            {!tipoCartao && <p className="text-xs text-danger">Escolha débito ou crédito para continuar.</p>}
+          </div>
+        )}
         </div>
 
         {/* Troco */}
@@ -699,16 +633,46 @@ export function QuickSale() {
     </div>
   );
 
+  const CarrinhoPanel = (
+    <QuickSaleCart
+      cart={cart}
+      totalItens={totalItens}
+      subtotal={subtotal}
+      desconto={desconto}
+      descontoLabel={descontoLabel}
+      valorDesconto={valorDesconto}
+      totalFinal={totalFinal}
+      formaPagamento={formaPagamento}
+      tipoCartao={tipoCartao}
+      valorRecebidoRaw={valorRecebidoRaw}
+      valorInsuficiente={valorInsuficiente}
+      troco={troco}
+      caixaAberto={caixaAberto}
+      caixaLoading={caixaLoading}
+      cotando={cotando}
+      finalizando={finalizarMutation.isPending}
+      onIncrease={increaseQty}
+      onDecrease={decreaseQty}
+      onRemove={removeFromCart}
+      onClear={clearCart}
+      onOpenDiscount={() => setShowDiscountModal(true)}
+      onRemoveDiscount={() => setDesconto(null)}
+      onFormaPagamento={(forma) => { setFormaPagamento(forma); setTipoCartao(forma === "cartao" ? tipoCartao : null); setValorRecebidoRaw(""); }}
+      onTipoCartao={setTipoCartao}
+      onValorRecebido={setValorRecebidoRaw}
+      onAbrirSplit={abrirSplit}
+      onFinalizar={handleFinalizar}
+    />
+  );
+
   // ─── Layout final: desktop = side-by-side | mobile = tabs ────────────────
 
   return (
     <div className="h-full flex flex-col overflow-hidden">
-      <div className={cn("shrink-0 px-3 py-1.5 text-[11px] border-b", caixaAberto ? "bg-success/5 border-success/15 text-success" : "bg-danger/5 border-danger/15 text-danger")}>
-        {caixaLoading ? "Consultando caixa..." : caixaAberto ? `Caixa aberto · ${caixaAtual?.sessao.dataOperacional}` : "Caixa fechado · vendas bloqueadas"}
-      </div>
+      <QuickSaleHeader caixaAtual={caixaAtual} caixaLoading={caixaLoading} />
 
-      {/* ── Tabs mobile (hidden em md+) ── */}
-      <div className="md:hidden flex shrink-0 border-b border-border bg-surface">
+      {/* ── Tabs mobile: apenas na seleção de produtos ── */}
+      {etapa === "produtos" && <div className="lg:hidden flex shrink-0 border-b border-border bg-surface">
         <button
           onClick={() => setMobileTab("produtos")}
           className={cn(
@@ -727,34 +691,10 @@ export function QuickSale() {
             </span>
           )}
         </button>
-        <button
-          onClick={() => setMobileTab("carrinho")}
-          className={cn(
-            "flex-1 flex items-center justify-center gap-2 py-3 text-sm font-medium",
-            "transition-colors border-b-2 relative",
-            mobileTab === "carrinho"
-              ? "text-gold border-gold bg-gold/5"
-              : "text-text-muted border-transparent"
-          )}
-        >
-          <ShoppingCart className="w-4 h-4" />
-          Carrinho
-          {/* Badge de quantidade */}
-          {totalItens > 0 && (
-            <span className={cn(
-              "text-[10px] font-bold px-1.5 py-0.5 rounded-full leading-none",
-              mobileTab === "carrinho"
-                ? "bg-gold/20 text-gold"
-                : "bg-gold text-background"
-            )}>
-              {totalItens > 99 ? "99+" : totalItens}
-            </span>
-          )}
-        </button>
-      </div>
+      </div>}
 
       {/* ── Conteúdo ── */}
-      <div className="flex-1 flex overflow-hidden min-h-0">
+      {etapa === "produtos" ? <div className="flex-1 flex overflow-hidden min-h-0">
 
         {/* Desktop: dois painéis lado a lado */}
         {/* Painel de Produtos */}
@@ -764,27 +704,17 @@ export function QuickSale() {
           // Desktop (md+): sempre visível, flex-1
           mobileTab === "produtos"
             ? "flex flex-1"
-            : "hidden md:flex md:flex-1"
+            : "hidden lg:flex lg:flex-1"
         )}>
           {ProdutosPanel}
         </div>
+      </div> : <QuickSaleReview onBack={() => setEtapa("produtos")}>{CarrinhoPanel}</QuickSaleReview>}
 
-        {/* Painel do Carrinho */}
-        <div className={cn(
-          "flex-col overflow-hidden bg-surface",
-          // Mobile: exibir apenas quando tab "carrinho" está ativa (largura total)
-          // Desktop (md+): sempre visível, largura fixa
-          mobileTab === "carrinho"
-            ? "flex flex-1"
-            : "hidden md:flex md:w-[300px] md:shrink-0"
-        )}>
-          {CarrinhoPanel}
-        </div>
-      </div>
+      {etapa === "produtos" && <QuickSaleReviewBar totalItens={totalItens} total={totalFinal} onReview={() => setEtapa("revisao")} />}
 
       {/* Floating CTA mobile: "Ver carrinho" quando há itens e está na aba produtos */}
-      {cart.length > 0 && mobileTab === "produtos" && (
-        <div className="md:hidden shrink-0 px-3 pb-3 pt-2 border-t border-border bg-surface">
+      {false && cart.length > 0 && mobileTab === "produtos" && (
+        <div className="lg:hidden shrink-0 px-3 pb-3 pt-2 border-t border-border bg-surface">
           <button
             onClick={() => setMobileTab("carrinho")}
             className={cn(

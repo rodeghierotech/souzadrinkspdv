@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { MutationObserver, QueryClient } from "@tanstack/react-query";
 import { createTestDb } from "../test/create-test-db";
-import { consumo, produto, recebimento } from "../db/schema";
+import { consumo, produto, recebimento } from "../db/schema.postgres";
 import { abrirCaixa } from "./services/cash-register-service";
 import { adaptarVendaLegada, finalizarConsumo } from "./services/sales-service";
 import { prepararTentativaVenda } from "./sales-request";
@@ -51,12 +51,12 @@ test("variáveis preparadas são snapshot e não mudam com edição posterior do
 });
 
 test("React Query repete as mesmas variáveis após perda de resposta e o servidor recebe uma só venda", async () => {
-  const f = createTestDb();
+  const f = await createTestDb();
   const queryClient = new QueryClient();
   try {
     const agora = new Date("2026-10-02T15:00:00Z");
-    abrirCaixa(0, f.db, agora);
-    f.db.insert(produto).values({ id: 1, nome: "Teste", preco: 10, tipoEstoque: "sem_controle" }).run();
+    await abrirCaixa(0, f.db, agora);
+    await f.db.insert(produto).values({ id: 1, nome: "Teste", preco: 10, tipoEstoque: "sem_controle" });
     const tentativa = prepararTentativaVenda(dados, null, () => "uuid-antes-do-transporte");
     const vistas: string[] = [];
     let primeiraResposta = true;
@@ -75,10 +75,10 @@ test("React Query repete as mesmas variáveis após perda de resposta e o servid
     assert.equal(vistas.length, 2);
     assert.equal(vistas[0], vistas[1]);
     assert.equal(resultado.idempotencyKey, "uuid-antes-do-transporte");
-    assert.equal(f.db.select().from(consumo).all().length, 1);
-    assert.equal(f.db.select().from(recebimento).all().length, 1);
+    assert.equal((await f.db.select().from(consumo)).length, 1);
+    assert.equal((await f.db.select().from(recebimento)).length, 1);
     const nova = prepararTentativaVenda(dados, null, () => "uuid-nova-venda");
     await observer.mutate(nova.variaveis);
-    assert.equal(f.db.select().from(consumo).all().length, 2);
-  } finally { queryClient.clear(); f.close(); }
+    assert.equal((await f.db.select().from(consumo)).length, 2);
+  } finally { queryClient.clear(); await f.close(); }
 });

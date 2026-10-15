@@ -18,7 +18,7 @@ export async function GET(request: NextRequest) {
     await checkAuth();
     const { searchParams } = new URL(request.url);
     const limit = Number(searchParams.get("limit") || "50");
-    const data = listarHistorico({
+    const data = await listarHistorico({
       limit: Number.isSafeInteger(limit) ? limit : 50,
       dataInicio: searchParams.get("dataInicio") || undefined,
       dataFim: searchParams.get("dataFim") || undefined,

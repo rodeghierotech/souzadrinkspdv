@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { metadadosAusentesDoExemplo } from "./seed-catalog";
-import type { Produto } from "./schema";
+import type { Produto } from "./schema.postgres";
 
 function produtoExistente(parcial: Partial<Produto> = {}): Produto {
-  return { id: 1, nome: "Whisky", preco: 100, codigoBarras: null, categoria: "bebida", marca: null, tipoEstoque: "sem_controle", conteudoEmbalagemMl: null, volumeDoseMl: null, ativo: true, createdAt: new Date(0), updatedAt: new Date(0), ...parcial };
+  return { id: 1, nome: "Whisky", preco: 100, custoCentavos: parcial.custoCentavos ?? null, codigoBarras: null, categoria: "bebida", marca: null, tipoEstoque: "sem_controle", conteudoEmbalagemMl: null, volumeDoseMl: null, ativo: true, createdAt: new Date(0), updatedAt: new Date(0), ...parcial, estoqueMinimo: parcial.estoqueMinimo ?? 0 };
 }
 
 test("seed aditivo completa somente metadados ausentes", () => {

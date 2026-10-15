@@ -1,6 +1,7 @@
 import { Suspense } from "react";
 import { LoginForm } from "./login-form";
-import { Wine } from "lucide-react";
+import { BrandMark } from "@/components/shared/brand-mark";
+import { BRAND_FULL_NAME, BRAND_SYSTEM_LABEL } from "@/lib/brand";
 
 /**
  * Wrapper com Suspense obrigatório no Next.js 15 App Router.
@@ -26,16 +27,16 @@ export default function LoginPage() {
       <div className="w-full max-w-[400px] relative z-10 animate-fade-in">
         {/* Logo */}
         <div className="text-center mb-8">
-          <div className="inline-flex items-center justify-center w-16 h-16 rounded-2xl bg-gold/10 border border-gold/20 mb-4 shadow-gold-sm">
-            <Wine className="w-8 h-8 text-gold" />
+          <div className="inline-flex items-center justify-center overflow-hidden w-16 h-16 rounded-2xl bg-black border border-gold/20 mb-4 shadow-gold-sm">
+            <BrandMark size={64} priority />
           </div>
           <h1
             className="text-3xl font-bold gold-text mb-1"
             style={{ fontFamily: "'Playfair Display', serif" }}
           >
-            Santa Adega
+            {BRAND_FULL_NAME}
           </h1>
-          <p className="text-text-muted text-sm">Sistema de Ponto de Venda</p>
+          <p className="text-text-muted text-sm">{BRAND_SYSTEM_LABEL}</p>
         </div>
 
         {/* Suspense necessário por causa do useSearchParams no LoginForm */}
@@ -50,7 +51,7 @@ export default function LoginPage() {
         </Suspense>
 
         <p className="text-center text-text-muted text-xs mt-6">
-          © {new Date().getFullYear()} Santa Adega · PDV v1.0
+          © {new Date().getFullYear()} {BRAND_FULL_NAME} · PDV v1.0
         </p>
       </div>
     </div>

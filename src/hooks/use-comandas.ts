@@ -7,7 +7,8 @@ import {
 import { useEffect, useRef } from "react";
 import type { ClienteAPI, ComandaAPI } from "@/types";
 import type { ConfirmacaoEstoque } from "@/lib/domain/inventory";
-import type { FormaPagamento } from "@/db/schema";
+import type { FormaPagamento, TipoCartao } from "@/db/schema.postgres";
+import { lerJsonHttp, mensagemErroHttp } from "@/lib/browser-safe";
 import { concluirTentativaItemComanda, ErroItemComandaApi, prepararTentativaItemComanda, urlRemocaoConsumoComanda, type TentativasItemComanda } from "@/lib/command-item-request";
 
 const API = "/api/comandas";
@@ -22,7 +23,7 @@ export const comandaKeys = {
 export type EfeitoMutacaoComanda = "comanda" | "cliente" | "consumo" | "financeiro";
 
 export function chavesInvalidacaoComanda(comandaId: number, efeito: EfeitoMutacaoComanda): readonly (readonly unknown[])[] {
-  const chaves: (readonly unknown[])[] = [comandaKeys.all, comandaKeys.detail(comandaId)];
+  const chaves: (readonly unknown[])[] = [comandaKeys.all, comandaKeys.detail(comandaId), ["dashboard"] as const];
   if (efeito === "cliente") chaves.push(["clientes"] as const);
   if (efeito === "consumo") chaves.push(["estoque", "saldos"] as const, ["estoque", "movimentos"] as const, ["produtos"] as const, ["vendas"] as const, ["financeiro", "resumo"] as const);
   if (efeito === "financeiro") chaves.push(["caixa", "atual"] as const, ["financeiro", "resumo"] as const);
@@ -37,9 +38,9 @@ export function useComandasAbertas() {
   return useQuery({
     queryKey: comandaKeys.list({ status: "aberta" }),
     queryFn: async (): Promise<ComandaAPI[]> => {
-      const res = await fetch(`${API}?status=aberta&limit=50`);
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error);
+      const res = await fetch(`${API}?status=aberta`);
+      const json = await lerJsonHttp(res);
+      if (!res.ok) throw new Error(mensagemErroHttp(json, "Não foi possível carregar as comandas abertas."));
       return json.data;
     },
     staleTime: 30 * 1000, // 30 segundos
@@ -69,8 +70,8 @@ export function useComandasHistorico(params: HistoricoParams = {}) {
       if (dataFim) qs.set("dataFim", dataFim);
 
       const res = await fetch(`${API}?${qs}`);
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error);
+      const json = await lerJsonHttp(res);
+      if (!res.ok) throw new Error(mensagemErroHttp(json, "Não foi possível carregar o histórico de comandas."));
       return json.data;
     },
     staleTime: 60 * 1000, // 1 minuto
@@ -84,8 +85,8 @@ export function useComanda(id: number | null) {
     queryKey: comandaKeys.detail(id!),
     queryFn: async (): Promise<ComandaAPI> => {
       const res = await fetch(`${API}/${id}`);
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error);
+      const json = await lerJsonHttp(res);
+      if (!res.ok) throw new Error(mensagemErroHttp(json, "Não foi possível carregar a comanda."));
       return json.data;
     },
     enabled: !!id,
@@ -97,7 +98,7 @@ export function useComanda(id: number | null) {
 export function useBuscarClientes(termo: string) {
   return useQuery({
     queryKey: ["clientes", termo] as const,
-    queryFn: async (): Promise<ClienteAPI[]> => { const res = await fetch(`/api/clientes?q=${encodeURIComponent(termo)}`); const json = await res.json(); if (!res.ok) throw new Error(json.error); return json.data; },
+    queryFn: async (): Promise<ClienteAPI[]> => { const res = await fetch(`/api/clientes?q=${encodeURIComponent(termo)}`); const json = await lerJsonHttp(res); if (!res.ok) throw new Error(mensagemErroHttp(json, "Não foi possível buscar clientes.")); return json.data; },
     enabled: termo.trim().length > 0,
     staleTime: 30_000,
   });
@@ -116,8 +117,8 @@ export function useCreateComanda() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(data),
       });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error);
+      const json = await lerJsonHttp(res);
+      if (!res.ok) throw new Error(mensagemErroHttp(json, "Não foi possível criar a comanda."));
       return json.data;
     },
     onSuccess: (criada) => invalidarMutacaoComanda(qc, criada.id, "cliente"),
@@ -139,8 +140,8 @@ export function useUpdateComanda() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(data),
       });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error);
+      const json = await lerJsonHttp(res);
+      if (!res.ok) throw new Error(mensagemErroHttp(json, "Não foi possível atualizar a comanda."));
       return json.data;
     },
     onSuccess: (_, { id }) => invalidarMutacaoComanda(qc, id, "comanda"),
@@ -173,8 +174,8 @@ export function useAddItem() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ produtoId, apresentacaoId, quantidade, idempotencyKey: tentativa.idempotencyKey, confirmacoes }),
       });
-      const json = await res.json();
-      if (!res.ok) throw new ErroItemComandaApi(json, res.status);
+      const json = await lerJsonHttp(res);
+      if (!res.ok) throw new ErroItemComandaApi({ ...json, error: mensagemErroHttp(json, "Não foi possível adicionar o item à comanda.") }, res.status);
       concluirTentativaItemComanda(tentativasRef.current, tentativa);
       return json.data;
     },
@@ -185,10 +186,10 @@ export function useAddItem() {
 export function useReceberComanda() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async ({ comandaId, ...data }: { comandaId: number; idempotencyKey: string; valorCentavos: number; parcelas: { formaPagamento: FormaPagamento; valorCentavos: number }[]; valorRecebidoDinheiroCentavos?: number }) => {
+    mutationFn: async ({ comandaId, ...data }: { comandaId: number; idempotencyKey: string; valorCentavos: number; parcelas: { formaPagamento: FormaPagamento; tipoCartao?: TipoCartao; valorCentavos: number }[]; valorRecebidoDinheiroCentavos?: number }) => {
       const res = await fetch(`${API}/${comandaId}/recebimentos`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error);
+      const json = await lerJsonHttp(res);
+      if (!res.ok) throw new Error(mensagemErroHttp(json, "Não foi possível registrar o recebimento."));
       return json.data;
     },
     onSuccess: (_, { comandaId }) => invalidarMutacaoComanda(qc, comandaId, "financeiro"),
@@ -200,7 +201,7 @@ export function useEstornarRecebimento() {
   return useMutation({
     mutationFn: async ({ comandaId, recebimentoId }: { comandaId: number; recebimentoId: number }) => {
       const res = await fetch(`${API}/${comandaId}/recebimentos`, { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ recebimentoId }) });
-      const json = await res.json(); if (!res.ok) throw new Error(json.error); return json.data;
+      const json = await lerJsonHttp(res); if (!res.ok) throw new Error(mensagemErroHttp(json, "Não foi possível estornar o recebimento.")); return json.data;
     },
     onSuccess: (_, { comandaId }) => invalidarMutacaoComanda(qc, comandaId, "financeiro"),
   });
@@ -223,8 +224,8 @@ export function useRemoveItem() {
       if (lancamentoId && !removeAll) throw new Error("Snapshot de consumo só permite remoção integral explícita.");
       const url = lancamentoId ? urlRemocaoConsumoComanda(comandaId, lancamentoId) : `${API}/${comandaId}/items?itemId=${itemId}&removeAll=${removeAll}`;
       const res = await fetch(url, { method: "DELETE" });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error);
+      const json = await lerJsonHttp(res);
+      if (!res.ok) throw new Error(mensagemErroHttp(json, "Não foi possível remover o item da comanda."));
       return json.data;
     },
     onSuccess: (_, { comandaId, lancamentoId }) => invalidarMutacaoComanda(qc, comandaId, lancamentoId ? "consumo" : "comanda"),
@@ -236,7 +237,7 @@ export function useRemoverCobranca() {
   return useMutation({
     mutationFn: async ({ comandaId, lancamentoId }: { comandaId: number; lancamentoId: number }) => {
       const res = await fetch(urlRemocaoConsumoComanda(comandaId, lancamentoId), { method: "DELETE" });
-      const json = await res.json(); if (!res.ok) throw new Error(json.error); return json.data;
+      const json = await lerJsonHttp(res); if (!res.ok) throw new Error(mensagemErroHttp(json, "Não foi possível remover a cobrança.")); return json.data;
     },
     onSuccess: (_, { comandaId }) => invalidarMutacaoComanda(qc, comandaId, "consumo"),
   });

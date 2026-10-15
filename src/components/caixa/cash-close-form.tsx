@@ -1,32 +1,20 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useState } from "react";
 import { toast } from "sonner";
+import { AlertTriangle } from "lucide-react";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { formatarCentavos, lerCentavos, useFecharCaixa, type CaixaAtualAPI } from "@/hooks/use-caixa";
+import { formatarCentavos, useFecharCaixa, type CaixaAtualAPI } from "@/hooks/use-caixa";
+import type { ReceiptDocument } from "@/lib/receipts";
 
-export function CashCloseForm({ caixa }: { caixa: NonNullable<CaixaAtualAPI> }) {
-  const [contado, setContado] = useState("");
-  const [observacao, setObservacao] = useState("");
-  const [confirmacao, setConfirmacao] = useState<{ caixaId: number; dataOperacional: string; esperadoCentavos: number; contadoCentavos: number; observacao: string } | null>(null);
+function closingReceipt(caixa: NonNullable<CaixaAtualAPI>): ReceiptDocument {
+  return { kind: "fechamento_caixa", title: "Fechamento de caixa", identifier: `Caixa #${caixa.sessao.id} · ${caixa.sessao.dataOperacional}`, issuedAt: caixa.sessao.fechadaAt || new Date().toISOString(), totalCentavos: caixa.totais.totalRecebidoCentavos, items: [{ label: "Vendido na sessão", valueCentavos: caixa.totais.totalVendidoCentavos }, { label: "Recebido na sessão", valueCentavos: caixa.totais.totalRecebidoCentavos }, { label: "Pendente da sessão", valueCentavos: caixa.totais.totalPendenteSessaoCentavos }], payments: [{ label: "Dinheiro", valueCentavos: caixa.totais.totalDinheiroCentavos }, { label: "Pix", valueCentavos: caixa.totais.totalPixCentavos }, { label: "Cartão", valueCentavos: caixa.totais.totalCartaoCentavos }], details: caixa.totais.comandasPendentes ? [{ label: "Comandas pendentes", value: String(caixa.totais.comandasPendentes) }] : [] };
+}
+
+export function CashCloseForm({ caixa, onReceipt }: { caixa: NonNullable<CaixaAtualAPI>; onReceipt: (receipt: ReceiptDocument) => void }) {
+  const [confirming, setConfirming] = useState(false);
   const mutation = useFecharCaixa();
-  function preparar(event: FormEvent) {
-    event.preventDefault();
-    try { setConfirmacao({ caixaId: caixa.sessao.id, dataOperacional: caixa.sessao.dataOperacional, esperadoCentavos: caixa.totais.valorEsperadoDinheiroCentavos, contadoCentavos: lerCentavos(contado), observacao }); }
-    catch (error) { toast.error((error as Error).message); }
-  }
-  async function fechar() {
-    if (!confirmacao) return;
-    try { await mutation.mutateAsync({ caixaId: confirmacao.caixaId, valorContadoCentavos: confirmacao.contadoCentavos, observacao: confirmacao.observacao }); setConfirmacao(null); toast.success("Caixa fechado"); }
-    catch (error) { setConfirmacao(null); toast.error(error instanceof Error ? error.message : "Erro ao fechar caixa"); }
-  }
-  return <><form onSubmit={preparar} className="rounded-xl border border-border bg-surface-elevated p-5 space-y-3 max-w-xl">
-    <h2 className="font-semibold">Fechamento do caixa #{caixa.sessao.id} · {caixa.sessao.dataOperacional}</h2><p className="text-sm text-text-muted">Conte o dinheiro físico. Despesas e compras não são abatidas deste valor.</p>
-    <p className="text-sm">Esperado: <strong>{formatarCentavos(caixa.totais.valorEsperadoDinheiroCentavos)}</strong></p>
-    <label className="block text-sm space-y-1"><span>Valor contado em dinheiro (R$)</span><Input inputMode="decimal" required value={contado} onChange={(e) => setContado(e.target.value)} /></label>
-    <label className="block text-sm space-y-1"><span>Observação (opcional)</span><Input maxLength={1000} value={observacao} onChange={(e) => setObservacao(e.target.value)} /></label>
-    <Button type="submit" disabled={mutation.isPending}>Conferir fechamento</Button>
-  </form>{confirmacao && <AlertDialog open onOpenChange={(open) => { if (!open && !mutation.isPending) setConfirmacao(null); }}><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>Confirmar fechamento do caixa #{confirmacao.caixaId}?</AlertDialogTitle><AlertDialogDescription>Data operacional {confirmacao.dataOperacional}. Após fechar, esta data não aceitará novas vendas ou recebimentos. Comandas pendentes continuarão abertas.</AlertDialogDescription></AlertDialogHeader><div className="text-sm space-y-1"><p>Esperado: {formatarCentavos(confirmacao.esperadoCentavos)}</p><p>Contado: {formatarCentavos(confirmacao.contadoCentavos)}</p><p>Diferença: {formatarCentavos(confirmacao.contadoCentavos - confirmacao.esperadoCentavos)}</p></div><AlertDialogFooter><AlertDialogCancel disabled={mutation.isPending}>Voltar</AlertDialogCancel><AlertDialogAction disabled={mutation.isPending} onClick={(event) => { event.preventDefault(); void fechar(); }}>Confirmar fechamento</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>}</>;
+  async function closeCash() { try { const result = await mutation.mutateAsync({ caixaId: caixa.sessao.id }); if (!result) throw new Error("Não foi possível carregar o fechamento."); setConfirming(false); onReceipt(closingReceipt(result)); toast.success("Caixa fechado"); } catch (error) { setConfirming(false); toast.error(error instanceof Error ? error.message : "Erro ao fechar caixa"); } }
+  return <><section className="rounded-xl border border-border bg-surface-elevated p-5 space-y-4"><div><h2 className="font-semibold">Fechamento do caixa</h2><p className="text-sm text-text-muted">Confira o movimento registrado. Valores de comandas pendentes continuarão em aberto.</p></div><div className="grid sm:grid-cols-3 gap-3 text-sm"><div><span className="text-text-muted">Vendido</span><strong className="block text-lg">{formatarCentavos(caixa.totais.totalVendidoCentavos)}</strong></div><div><span className="text-text-muted">Recebido</span><strong className="block text-lg">{formatarCentavos(caixa.totais.totalRecebidoCentavos)}</strong></div><div><span className="text-text-muted">Pendente</span><strong className="block text-lg text-warning">{formatarCentavos(caixa.totais.totalPendenteSessaoCentavos)}</strong></div></div>{caixa.totais.comandasPendentes > 0 && <p className="flex gap-2 rounded-lg border border-warning/30 bg-warning/10 p-3 text-sm text-warning"><AlertTriangle className="w-4 h-4 shrink-0" />{caixa.totais.comandasPendentes} comanda(s) continuarão pendentes após o fechamento.</p>}<Button onClick={() => setConfirming(true)} disabled={mutation.isPending}>Fechar caixa</Button></section><AlertDialog open={confirming} onOpenChange={(open) => !mutation.isPending && setConfirming(open)}><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>Confirmar fechamento do caixa?</AlertDialogTitle><AlertDialogDescription>Depois de fechado, o caixa de {caixa.sessao.dataOperacional} não aceitará novas vendas ou recebimentos.</AlertDialogDescription></AlertDialogHeader><div className="text-sm space-y-1"><p>Vendido: {formatarCentavos(caixa.totais.totalVendidoCentavos)}</p><p>Recebido: {formatarCentavos(caixa.totais.totalRecebidoCentavos)}</p><p>Pendente: {formatarCentavos(caixa.totais.totalPendenteSessaoCentavos)}</p></div><AlertDialogFooter><AlertDialogCancel disabled={mutation.isPending}>Voltar</AlertDialogCancel><AlertDialogAction disabled={mutation.isPending} onClick={(event) => { event.preventDefault(); void closeCash(); }}>{mutation.isPending ? "Fechando..." : "Confirmar fechamento"}</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog></>;
 }

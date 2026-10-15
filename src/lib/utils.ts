@@ -129,24 +129,13 @@ export function formatCurrency(value: number | null | undefined): string {
 
 export function getCategoriaLabel(categoria: string): string {
   const labels: Record<string, string> = {
-    cerveja: "🍺 Cerveja",
-    copao: "🍹 Copão",
-    combo: "🎯 Combo",
-    bebida: "🥤 Bebida",
-    outro: "📦 Outro",
+    cerveja: "Cerveja",
+    copao: "Copão",
+    combo: "Combo",
+    bebida: "Bebida",
+    outro: "Outro",
   };
   return labels[categoria] || categoria;
-}
-
-export function getCategoriaEmoji(categoria: string): string {
-  const emojis: Record<string, string> = {
-    cerveja: "🍺",
-    copao: "🍹",
-    combo: "🎯",
-    bebida: "🥤",
-    outro: "📦",
-  };
-  return emojis[categoria] || "📦";
 }
 
 export function getCategoriaColor(categoria: string): string {

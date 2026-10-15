@@ -3,11 +3,11 @@ import { headers } from "next/headers";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { auth } from "@/lib/auth";
-import { db } from "@/db";
-import { fichaTecnicaItem, produto } from "@/db/schema";
+import { obterDbPostgres } from "@/db/postgres";
+import { fichaTecnicaItem, produto } from "@/db/schema.postgres";
 import { ErroProdutoFichaNaoEncontrado, salvarFichaTecnica } from "@/lib/services/technical-sheet-service";
 
-const schema = z.object({ itens: z.array(z.object({ ingredienteId: z.number().int().positive(), quantidadeMl: z.number().int().positive() })) });
+const schema = z.object({ itens: z.array(z.object({ ingredienteId: z.number().int().positive(), quantidadeMl: z.number().int().positive().nullable().optional(), quantidadeUnidades: z.number().int().positive().nullable().optional() })) });
 type Contexto = { params: Promise<{ id: string }> };
 
 async function checkAuth() {
@@ -25,9 +25,10 @@ export async function GET(_request: NextRequest, { params }: Contexto) {
     await checkAuth();
     const produtoId = Number((await params).id);
     if (!Number.isSafeInteger(produtoId) || produtoId <= 0) return NextResponse.json({ error: "Produto inválido" }, { status: 400 });
-    const [item] = await db.select().from(produto).where(eq(produto.id, produtoId)).limit(1);
+    const banco = obterDbPostgres();
+    const [item] = await banco.select().from(produto).where(eq(produto.id, produtoId)).limit(1);
     if (!item) return NextResponse.json({ error: "Produto não encontrado" }, { status: 404 });
-    const itens = await db.select().from(fichaTecnicaItem).where(eq(fichaTecnicaItem.produtoPreparadoId, produtoId));
+    const itens = await banco.select().from(fichaTecnicaItem).where(eq(fichaTecnicaItem.produtoPreparadoId, produtoId));
     return NextResponse.json({ data: itens });
   } catch (error) { return erro(error); }
 }
@@ -40,7 +41,7 @@ export async function PUT(request: NextRequest, { params }: Contexto) {
     const parsed = schema.safeParse(await request.json());
     if (!parsed.success) return NextResponse.json({ error: parsed.error.errors[0].message }, { status: 400 });
     let itens;
-    try { itens = db.transaction((tx) => salvarFichaTecnica(produtoId, parsed.data.itens, tx)); }
+    try { itens = await obterDbPostgres().transaction((tx) => salvarFichaTecnica(produtoId, parsed.data.itens, tx)); }
     catch (error) {
       if (error instanceof ErroProdutoFichaNaoEncontrado) return NextResponse.json({ error: error.message }, { status: 404 });
       return NextResponse.json({ error: (error as Error).message }, { status: 400 });

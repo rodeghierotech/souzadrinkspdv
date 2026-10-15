@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { db } from "@/db";
-import { promocao, promocaoProduto } from "@/db/schema";
+import { obterDbPostgres } from "@/db/postgres";
+import { promocao, promocaoProduto } from "@/db/schema.postgres";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { auth } from "@/lib/auth";
@@ -29,6 +29,7 @@ export async function PUT(
 ) {
   try {
     await checkAuth();
+    const db = obterDbPostgres();
     const { id } = await params;
     const pid = Number(id);
     const body = await request.json();
@@ -81,6 +82,7 @@ export async function DELETE(
 ) {
   try {
     await checkAuth();
+    const db = obterDbPostgres();
     const { id } = await params;
     const [deleted] = await db
       .delete(promocao)

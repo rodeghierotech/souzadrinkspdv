@@ -1,4 +1,4 @@
-import type { ProdutoApresentacao, TipoSaldoEstoque } from "../../db/schema";
+import type { ProdutoApresentacao, TipoSaldoEstoque } from "../../db/schema.postgres";
 
 type TipoMovimentoConsumo = "venda" | "consumo_ficha";
 

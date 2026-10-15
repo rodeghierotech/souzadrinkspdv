@@ -9,17 +9,18 @@ import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { getCategoriaColor, getCategoriaLabel, formatCurrency } from "@/lib/utils";
 import { ProdutoForm } from "@/components/produtos/produto-form";
-import { Search, Scan, Plus } from "lucide-react";
+import { Check, Search, Scan, Plus } from "lucide-react";
 import type { ProdutoAPI as Produto } from "@/types";
 import { cn } from "@/lib/utils";
+import { CategoriaIcon } from "@/components/shared/category-icon";
 
 const CATEGORIAS = [
   { value: "todos", label: "Todos" },
-  { value: "cerveja", label: "🍺 Cervejas" },
-  { value: "copao", label: "🍹 Copões" },
-  { value: "combo", label: "🎯 Combos" },
-  { value: "bebida", label: "🥤 Bebidas" },
-  { value: "outro", label: "📦 Outros" },
+  { value: "cerveja", label: "Cervejas" },
+  { value: "copao", label: "Copões" },
+  { value: "combo", label: "Combos" },
+  { value: "bebida", label: "Bebidas" },
+  { value: "outro", label: "Outros" },
 ];
 
 interface ProdutoGridProps {
@@ -35,7 +36,7 @@ interface ProdutoCardProps {
   disabled: boolean;
 }
 
-// ✅ Memoized card component
+// Memoized card component
 const ProdutoCard = memo(function ProdutoCard({
   produto,
   isAdding,
@@ -57,7 +58,7 @@ const ProdutoCard = memo(function ProdutoCard({
     >
       {wasAdded && (
         <div className="absolute inset-0 bg-success/5 rounded-xl flex items-center justify-center">
-          <span className="text-success text-xl">✓</span>
+          <Check className="size-5 text-success" aria-label="Produto adicionado" />
         </div>
       )}
 
@@ -66,8 +67,9 @@ const ProdutoCard = memo(function ProdutoCard({
           {produto.nome}
         </p>
         <div className="flex items-center justify-between gap-1">
-          <span className={cn("badge-categoria text-[10px]", getCategoriaColor(produto.categoria))}>
-            {getCategoriaLabel(produto.categoria).split(" ")[0]}
+          <span className={cn("inline-flex items-center gap-1 badge-categoria text-[10px]", getCategoriaColor(produto.categoria))}>
+            <CategoriaIcon categoria={produto.categoria} className="size-3" aria-hidden="true" />
+            {getCategoriaLabel(produto.categoria)}
           </span>
           <span className="text-gold font-bold font-mono text-sm">
             {formatCurrency(produto.preco)}
@@ -104,7 +106,7 @@ export function ProdutoGrid({ comandaId, onItemAdded }: ProdutoGridProps) {
 
   const addItemMutation = useAddItem();
 
-  // ✅ Memoize callback to prevent re-renders in ProdutoCard
+  // Memoize callback to prevent re-renders in ProdutoCard
   const handleAddProduct = useCallback(async (produto: Produto) => {
     if (!comandaId) {
       toast.error("Selecione ou crie uma comanda primeiro");
@@ -130,7 +132,7 @@ export function ProdutoGrid({ comandaId, onItemAdded }: ProdutoGridProps) {
     }
   }, [comandaId, addItemMutation, onItemAdded]);
 
-  // ✅ Memoize barcode callback
+  // Memoize barcode callback
   const handleBarcodeScan = useCallback(async (barcode: string) => {
     if (!comandaId) {
       toast.error("Selecione uma comanda primeiro");
@@ -189,6 +191,7 @@ export function ProdutoGrid({ comandaId, onItemAdded }: ProdutoGridProps) {
                   : "border-border text-text-muted hover:border-gold/20 hover:text-text-secondary"
               )}
             >
+              {cat.value !== "todos" && <CategoriaIcon categoria={cat.value} className="mr-1 inline size-3.5" aria-hidden="true" />}
               {cat.label}
             </button>
           ))}

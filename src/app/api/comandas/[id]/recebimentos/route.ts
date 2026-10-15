@@ -12,7 +12,7 @@ async function checkAuth() {
 const receberSchema = z.object({
   idempotencyKey: z.string().trim().min(1).max(200),
   valorCentavos: z.number().int().positive(),
-  parcelas: z.array(z.object({ formaPagamento: z.enum(["dinheiro", "cartao", "pix"]), valorCentavos: z.number().int().positive() })).min(1),
+  parcelas: z.array(z.object({ formaPagamento: z.enum(["dinheiro", "cartao", "pix"]), tipoCartao: z.enum(["debito", "credito"]).optional(), valorCentavos: z.number().int().positive() })).min(1),
   valorRecebidoDinheiroCentavos: z.number().int().nonnegative().optional(),
 });
 const estornoSchema = z.object({ recebimentoId: z.number().int().positive() });
@@ -31,7 +31,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     await checkAuth();
     const { id } = await params;
     const input = receberSchema.parse(await request.json());
-    return NextResponse.json({ data: receberComanda({ ...input, comandaId: Number(id) }) }, { status: 201 });
+    return NextResponse.json({ data: await receberComanda({ ...input, comandaId: Number(id) }) }, { status: 201 });
   } catch (error) { return erro(error); }
 }
 
@@ -40,6 +40,6 @@ export async function DELETE(request: NextRequest, { params }: { params: Promise
     await checkAuth();
     const { id } = await params;
     const input = estornoSchema.parse(await request.json());
-    return NextResponse.json({ data: estornarRecebimento(Number(id), input.recebimentoId) });
+    return NextResponse.json({ data: await estornarRecebimento(Number(id), input.recebimentoId) });
   } catch (error) { return erro(error); }
 }

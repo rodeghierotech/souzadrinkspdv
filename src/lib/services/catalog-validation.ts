@@ -1,4 +1,4 @@
-import type { TipoEstoque, TipoSaldoEstoque, UnidadeApresentacao } from "../../db/schema";
+import type { TipoEstoque, TipoSaldoEstoque, UnidadeApresentacao } from "../../db/schema.postgres";
 import { converterApresentacao } from "../domain/inventory";
 
 export type ApresentacaoCadastro = {
@@ -43,7 +43,7 @@ export function validarCadastroEstoque(input: {
   return input;
 }
 
-export type ItemFichaCadastro = { ingredienteId: number; quantidadeMl: number };
+export type ItemFichaCadastro = { ingredienteId: number; quantidadeMl?: number | null; quantidadeUnidades?: number | null };
 
 export function validarFichaTecnica(
   produtoPreparadoId: number,
@@ -57,8 +57,13 @@ export function validarFichaTecnica(
     if (item.ingredienteId === produtoPreparadoId) throw new Error("Produto não pode usar a si próprio como ingrediente.");
     if (vistos.has(item.ingredienteId)) throw new Error("Ingrediente repetido na ficha técnica.");
     vistos.add(item.ingredienteId);
-    if (tiposProdutos.get(item.ingredienteId) !== "liquido") throw new Error("Ingrediente da ficha deve ser produto líquido.");
-    if (!Number.isSafeInteger(item.quantidadeMl) || item.quantidadeMl <= 0) throw new Error("Quantidade em ml deve ser inteiro positivo.");
+    const tipo = tiposProdutos.get(item.ingredienteId);
+    const temMl = item.quantidadeMl != null;
+    const temUnidades = item.quantidadeUnidades != null;
+    if (tipo !== "liquido" && tipo !== "unidade") throw new Error("Ingrediente da ficha deve ser bebida em ml ou produto por unidade.");
+    if (temMl === temUnidades) throw new Error("Informe a quantidade em uma única unidade de medida.");
+    if (tipo === "liquido" && (item.quantidadeMl == null || !Number.isSafeInteger(item.quantidadeMl) || item.quantidadeMl <= 0)) throw new Error("Bebida da ficha exige quantidade em ml.");
+    if (tipo === "unidade" && (item.quantidadeUnidades == null || !Number.isSafeInteger(item.quantidadeUnidades) || item.quantidadeUnidades <= 0)) throw new Error("Ingrediente por unidade exige quantidade positiva.");
   }
   return itens;
 }

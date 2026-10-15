@@ -2,8 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { headers } from "next/headers";
 import { and, desc, eq, gte, lte } from "drizzle-orm";
 import { auth } from "@/lib/auth";
-import { db } from "@/db";
-import { movimentoEstoque } from "@/db/schema";
+import { obterDbPostgres } from "@/db/postgres";
+import { movimentoEstoque } from "@/db/schema.postgres";
 
 export async function GET(request: NextRequest) {
   try {
@@ -16,7 +16,7 @@ export async function GET(request: NextRequest) {
     const fim = params.get("fim");
     if ([inicio, fim].some((d) => d && !/^\d{4}-\d{2}-\d{2}$/.test(d))) return NextResponse.json({ error: "Data inválida" }, { status: 400 });
     if (inicio && fim && inicio > fim) return NextResponse.json({ error: "Período inválido" }, { status: 400 });
-    const movimentos = await db.select().from(movimentoEstoque).where(and(
+    const movimentos = await obterDbPostgres().select().from(movimentoEstoque).where(and(
       produtoId ? eq(movimentoEstoque.produtoId, produtoId) : undefined,
       inicio ? gte(movimentoEstoque.createdAt, new Date(`${inicio}T00:00:00`)) : undefined,
       fim ? lte(movimentoEstoque.createdAt, new Date(`${fim}T23:59:59.999`)) : undefined,

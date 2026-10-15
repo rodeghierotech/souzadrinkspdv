@@ -5,13 +5,14 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { lerCentavos, useAbrirCaixa } from "@/hooks/use-caixa";
+import type { ReceiptDocument } from "@/lib/receipts";
 
-export function CashOpenForm({ dataOperacional }: { dataOperacional: string }) {
+export function CashOpenForm({ dataOperacional, onReceipt }: { dataOperacional: string; onReceipt: (receipt: ReceiptDocument) => void }) {
   const [fundo, setFundo] = useState("0,00");
   const mutation = useAbrirCaixa();
   async function submit(event: FormEvent) {
     event.preventDefault();
-    try { await mutation.mutateAsync(lerCentavos(fundo)); toast.success("Caixa aberto"); }
+    try { const result = await mutation.mutateAsync(lerCentavos(fundo)); if (!result) throw new Error("Não foi possível carregar a abertura."); onReceipt({ kind: "abertura_caixa", title: "Abertura de caixa", identifier: `Caixa #${result.sessao.id} · ${result.sessao.dataOperacional}`, issuedAt: result.sessao.abertaAt, totalCentavos: result.sessao.fundoInicialCentavos, items: [{ label: "Fundo inicial", valueCentavos: result.sessao.fundoInicialCentavos }], payments: [], note: "O fundo inicial não é contabilizado como receita." }); toast.success("Caixa aberto"); }
     catch (error) { toast.error(error instanceof Error ? error.message : "Erro ao abrir caixa"); }
   }
   return <form onSubmit={submit} className="rounded-xl border border-border bg-surface-elevated p-5 space-y-4 max-w-lg">

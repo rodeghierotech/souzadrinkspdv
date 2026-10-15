@@ -13,9 +13,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useCreateComanda } from "@/hooks/use-comandas";
 import { toast } from "sonner";
-import { generateComandaId } from "@/lib/utils";
 import type { ComandaAPI } from "@/types";
-import { Shuffle } from "lucide-react";
 
 interface NovaComandaModalProps {
   open: boolean;
@@ -29,12 +27,8 @@ export function NovaComandaModal({
   onSuccess,
 }: NovaComandaModalProps) {
   const [identificador, setIdentificador] = useState("");
-  const [observacao, setObservacao] = useState("");
+  const [telefone, setTelefone] = useState("");
   const createMutation = useCreateComanda();
-
-  const handleGenerate = () => {
-    setIdentificador(generateComandaId());
-  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -46,12 +40,12 @@ export function NovaComandaModal({
     try {
       const comanda = await createMutation.mutateAsync({
         identificador: identificador.trim(),
-        observacao: observacao.trim() || undefined,
+        telefone: telefone.trim() || undefined,
       });
-      toast.success(`Comanda "${identificador}" aberta!`);
+      toast.success(`Comanda de ${identificador.trim()} aberta!`);
       onSuccess?.(comanda);
       setIdentificador("");
-      setObservacao("");
+      setTelefone("");
       onClose();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Erro ao criar comanda");
@@ -64,7 +58,7 @@ export function NovaComandaModal({
       onOpenChange={(v) => {
         if (!v) {
           setIdentificador("");
-          setObservacao("");
+          setTelefone("");
           onClose();
         }
       }}
@@ -81,35 +75,25 @@ export function NovaComandaModal({
 
         <form onSubmit={handleSubmit} className="space-y-4">
           <div className="space-y-1.5">
-            <Label htmlFor="identificador">Nome ou número *</Label>
-            <div className="flex gap-2">
-              <Input
-                id="identificador"
-                placeholder="Ex: Mesa 5, João, 42..."
-                value={identificador}
-                onChange={(e) => setIdentificador(e.target.value)}
-                autoFocus
-                className="flex-1"
-              />
-              <Button
-                type="button"
-                variant="outline"
-                size="icon"
-                onClick={handleGenerate}
-                title="Gerar automático"
-              >
-                <Shuffle className="w-4 h-4" />
-              </Button>
-            </div>
+            <Label htmlFor="identificador">Nome do cliente ou identificação *</Label>
+            <Input
+              id="identificador"
+              placeholder="Ex: João, Mesa 5 ou Pedido 42"
+              value={identificador}
+              onChange={(e) => setIdentificador(e.target.value)}
+              autoFocus
+            />
           </div>
 
           <div className="space-y-1.5">
-            <Label htmlFor="observacao">Observação</Label>
+            <Label htmlFor="telefone">Telefone <span className="text-text-muted">(opcional)</span></Label>
             <Input
-              id="observacao"
-              placeholder="Ex: sem gelo, fiado, etc..."
-              value={observacao}
-              onChange={(e) => setObservacao(e.target.value)}
+              id="telefone"
+              type="tel"
+              inputMode="tel"
+              placeholder="Ex: (11) 99999-9999"
+              value={telefone}
+              onChange={(e) => setTelefone(e.target.value)}
             />
           </div>
 
