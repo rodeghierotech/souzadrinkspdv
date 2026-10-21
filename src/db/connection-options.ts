@@ -21,5 +21,7 @@ export function obterUrlBancoTeste(variaveis: VariaveisBanco) {
 }
 
 export function opcoesClientePostgres(_url: string) {
-  return { ssl: "require" as const, prepare: false };
+  // Em funções serverless, cada instância mantém seu próprio pool. Um único
+  // cliente por instância evita exceder o limite do pooler do Supabase.
+  return { ssl: "require" as const, prepare: false, max: 1 };
 }

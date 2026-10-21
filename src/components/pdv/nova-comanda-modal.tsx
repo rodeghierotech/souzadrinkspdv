@@ -65,10 +65,7 @@ export function NovaComandaModal({
     >
       <DialogContent className="max-w-sm">
         <DialogHeader>
-          <DialogTitle
-            className="gold-text"
-            style={{ fontFamily: "'Playfair Display', serif" }}
-          >
+          <DialogTitle className="font-display gold-text">
             Nova Comanda
           </DialogTitle>
         </DialogHeader>

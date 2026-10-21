@@ -87,15 +87,6 @@ export function LoginForm() {
     }
   };
 
-  // Loading enquanto verifica sessão
-  if (sessionLoading) {
-    return (
-      <div className="bg-surface-elevated border border-border rounded-2xl p-6 shadow-gold flex items-center justify-center h-[280px]">
-        <div className="w-6 h-6 border-2 border-gold/30 border-t-gold rounded-full animate-spin" />
-      </div>
-    );
-  }
-
   // Sessão ativa — em processo de redirect, não renderizar o form
   if (session) return null;
 

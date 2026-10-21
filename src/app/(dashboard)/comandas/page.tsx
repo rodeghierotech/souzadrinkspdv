@@ -206,7 +206,7 @@ export default function HistoricoPage() {
               <TrendingUp className="w-3.5 h-3.5 text-gold" />
               <span className="text-gold text-[11px] font-medium uppercase tracking-wide whitespace-nowrap">Faturado</span>
             </div>
-            <p className="text-gold text-lg font-bold font-mono" style={{ fontFamily: "'Playfair Display', serif" }}>
+            <p className="font-display text-lg font-bold text-gold">
               {formatCurrency(stats.faturamento)}
             </p>
             {stats.fechadas > 0 && (
@@ -313,8 +313,7 @@ export default function HistoricoPage() {
                           {/* Linha 1: identificador + total (nunca quebra) */}
                           <div className="flex items-start justify-between gap-2 mb-1.5">
                             <span
-                              className="font-bold text-text-primary group-hover:text-gold transition-colors leading-tight truncate"
-                              style={{ fontFamily: "'Playfair Display', serif" }}
+                              className="font-display font-bold text-text-primary group-hover:text-gold transition-colors leading-tight truncate"
                             >
                               {comanda.identificador}
                             </span>

@@ -144,7 +144,7 @@ export function PromotionForm({ open, onClose, promocao }: PromotionFormProps) {
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <Tag className="w-4 h-4 text-gold" />
-            <span className="gold-text" style={{ fontFamily: "'Playfair Display', serif" }}>
+            <span className="gold-text font-display">
               {isEditing ? "Editar Promoção" : "Nova Promoção"}
             </span>
           </DialogTitle>

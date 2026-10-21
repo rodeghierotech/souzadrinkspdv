@@ -12,10 +12,10 @@ export default function LoginPage() {
     <div className="min-h-screen bg-background flex items-center justify-center p-4 relative overflow-hidden">
       {/* Decoração de fundo */}
       <div className="absolute inset-0 overflow-hidden pointer-events-none" aria-hidden>
-        <div className="absolute top-0 left-1/2 -translate-x-1/2 w-[600px] h-[600px] rounded-full bg-gold/5 blur-[120px]" />
-        <div className="absolute bottom-0 right-0 w-[400px] h-[400px] rounded-full bg-gold/3 blur-[100px]" />
+        <div className="absolute top-0 left-1/2 hidden h-[600px] w-[600px] -translate-x-1/2 rounded-full bg-gold/5 blur-[120px] md:block" />
+        <div className="absolute bottom-0 right-0 hidden h-[400px] w-[400px] rounded-full bg-gold/3 blur-[100px] md:block" />
         <div
-          className="absolute inset-0 opacity-[0.03]"
+          className="absolute inset-0 hidden opacity-[0.03] sm:block"
           style={{
             backgroundImage: `linear-gradient(rgba(201,168,76,1) 1px, transparent 1px),
                               linear-gradient(90deg, rgba(201,168,76,1) 1px, transparent 1px)`,
@@ -31,8 +31,7 @@ export default function LoginPage() {
             <BrandMark size={64} priority />
           </div>
           <h1
-            className="text-3xl font-bold gold-text mb-1"
-            style={{ fontFamily: "'Playfair Display', serif" }}
+            className="mb-1 font-display text-3xl font-bold gold-text"
           >
             {BRAND_FULL_NAME}
           </h1>

@@ -28,10 +28,9 @@ export function ComandaCard({ comanda, selected, onClick }: ComandaCardProps) {
         <div className="flex-1 min-w-0">
           <h3
             className={cn(
-              "font-bold text-base truncate",
+              "font-display font-bold text-base truncate",
               selected ? "text-gold" : "text-text-primary group-hover:text-gold transition-colors"
             )}
-            style={{ fontFamily: "'Playfair Display', serif" }}
           >
             {comanda.identificador}
           </h3>

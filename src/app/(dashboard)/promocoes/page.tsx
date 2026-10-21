@@ -140,7 +140,7 @@ export default function PromocoesPage() {
                       {/* Info principal */}
                       <div className="flex-1 min-w-0">
                         <div className="flex items-center gap-2 flex-wrap mb-1.5">
-                          <h3 className="font-bold text-text-primary" style={{ fontFamily: "'Playfair Display', serif" }}>
+                          <h3 className="font-display font-bold text-text-primary">
                             {p.nome}
                           </h3>
                           {/* Badge de tipo */}

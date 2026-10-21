@@ -33,9 +33,9 @@ const config: Config = {
         warning: "#E0A852",
       },
       fontFamily: {
-        display: ["Georgia", "Playfair Display", "serif"],
-        body: ["system-ui", "sans-serif"],
-        mono: ["JetBrains Mono", "monospace"],
+        display: ["var(--font-playfair)", "Georgia", "serif"],
+        body: ["var(--font-inter)", "system-ui", "sans-serif"],
+        mono: ["var(--font-jetbrains-mono)", "monospace"],
       },
       borderRadius: {
         lg: "var(--radius)",

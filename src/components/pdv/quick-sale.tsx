@@ -509,8 +509,7 @@ export function QuickSale() {
           <div className="flex items-center justify-between">
             <span className="text-text-secondary text-sm">Total final</span>
             <span
-              className={cn("text-2xl font-bold font-mono", cart.length > 0 ? "gold-text" : "text-text-muted")}
-              style={{ fontFamily: "'Playfair Display', serif" }}
+              className={cn("font-display text-2xl font-bold", cart.length > 0 ? "gold-text" : "text-text-muted")}
             >
               {formatCurrency(totalFinal)}
             </span>

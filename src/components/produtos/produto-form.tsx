@@ -178,7 +178,7 @@ export function ProdutoForm({
     <Dialog open={open} onOpenChange={(v) => !v && fecharModal()}>
       <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
         <DialogHeader>
-          <DialogTitle className="gold-text" style={{ fontFamily: "'Playfair Display', serif" }}>
+          <DialogTitle className="gold-text font-display">
             {isEditing ? "Editar Produto" : "Novo Produto"}
           </DialogTitle>
         </DialogHeader>
