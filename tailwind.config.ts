@@ -15,13 +15,13 @@ const config: Config = {
         "surface-elevated": "var(--surface-elevated)",
         "surface-hover": "var(--surface-hover)",
         border: "var(--border)",
-        "border-gold": "rgba(201, 168, 76, 0.25)",
+        "border-gold": "rgb(var(--gold-rgb) / 0.25)",
         gold: {
-          DEFAULT: "#C9A84C",
-          light: "#E8C96A",
-          lighter: "#F5DFA0",
-          dark: "#8B6914",
-          muted: "rgba(201, 168, 76, 0.15)",
+          DEFAULT: "rgb(var(--gold-rgb) / <alpha-value>)",
+          light: "rgb(var(--gold-light-rgb) / <alpha-value>)",
+          lighter: "rgb(var(--gold-lighter-rgb) / <alpha-value>)",
+          dark: "rgb(var(--gold-dark-rgb) / <alpha-value>)",
+          muted: "rgb(var(--gold-rgb) / 0.15)",
         },
         text: {
           primary: "var(--text-primary)",
@@ -52,8 +52,8 @@ const config: Config = {
           "100%": { opacity: "1", transform: "translateX(0)" },
         },
         "pulse-gold": {
-          "0%, 100%": { boxShadow: "0 0 0 0 rgba(201, 168, 76, 0.4)" },
-          "50%": { boxShadow: "0 0 0 8px rgba(201, 168, 76, 0)" },
+          "0%, 100%": { boxShadow: "0 0 0 0 rgb(var(--gold-rgb) / 0.4)" },
+          "50%": { boxShadow: "0 0 0 8px rgb(var(--gold-rgb) / 0)" },
         },
         shimmer: {
           "0%": { backgroundPosition: "-200% 0" },
@@ -67,9 +67,9 @@ const config: Config = {
         shimmer: "shimmer 2s linear infinite",
       },
       boxShadow: {
-        gold: "0 0 20px rgba(201, 168, 76, 0.2)",
-        "gold-sm": "0 0 10px rgba(201, 168, 76, 0.15)",
-        "inner-gold": "inset 0 1px 0 rgba(201, 168, 76, 0.1)",
+        gold: "0 0 20px rgb(var(--gold-rgb) / 0.2)",
+        "gold-sm": "0 0 10px rgb(var(--gold-rgb) / 0.15)",
+        "inner-gold": "inset 0 1px 0 rgb(var(--gold-rgb) / 0.1)",
       },
     },
   },

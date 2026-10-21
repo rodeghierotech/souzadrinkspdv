@@ -5,9 +5,13 @@
 @layer base {
   :root {
     --radius: 0.5rem;
-    --gold: #C9A84C;
-    --gold-light: #E8C96A;
-    --gold-dark: #8B6914;
+    --gold: #ffffff;
+    --gold-light: #ffffff;
+    --gold-dark: #ffffff;
+    --gold-rgb: 255 255 255;
+    --gold-light-rgb: 255 255 255;
+    --gold-lighter-rgb: 255 255 255;
+    --gold-dark-rgb: 255 255 255;
     --background: #080808;
     --surface: #111111;
     --surface-elevated: #1a1a1a;
@@ -19,6 +23,13 @@
   }
 
   html.light {
+    --gold: #000000;
+    --gold-light: #000000;
+    --gold-dark: #000000;
+    --gold-rgb: 0 0 0;
+    --gold-light-rgb: 0 0 0;
+    --gold-lighter-rgb: 0 0 0;
+    --gold-dark-rgb: 0 0 0;
     --background: #f7f5ef;
     --surface: #ffffff;
     --surface-elevated: #ffffff;
@@ -57,7 +68,7 @@
     border-radius: 3px;
   }
   ::-webkit-scrollbar-thumb:hover {
-    background: rgba(201, 168, 76, 0.4);
+    background: rgb(var(--gold-rgb) / 0.4);
   }
 
   html.light ::-webkit-scrollbar-track { background: #f7f5ef; }
@@ -65,25 +76,25 @@
 
   /* Selection */
   ::selection {
-    background: rgba(201, 168, 76, 0.25);
+    background: rgb(var(--gold-rgb) / 0.25);
     color: #F5F0E0;
   }
 }
 
 @layer components {
   .gold-gradient {
-    background: linear-gradient(135deg, #C9A84C 0%, #E8C96A 50%, #C9A84C 100%);
+    background: linear-gradient(135deg, var(--gold) 0%, var(--gold-light) 50%, var(--gold) 100%);
   }
 
   .gold-text {
-    background: linear-gradient(135deg, #C9A84C, #E8C96A, #C9A84C);
+    background: linear-gradient(135deg, var(--gold), var(--gold-light), var(--gold));
     -webkit-background-clip: text;
     -webkit-text-fill-color: transparent;
     background-clip: text;
   }
 
   .gold-border {
-    border: 1px solid rgba(201, 168, 76, 0.25);
+    border: 1px solid rgb(var(--gold-rgb) / 0.25);
   }
 
   .surface-card {
@@ -119,7 +130,7 @@
     background: linear-gradient(
       90deg,
       transparent 0%,
-      rgba(201, 168, 76, 0.05) 50%,
+      rgb(var(--gold-rgb) / 0.05) 50%,
       transparent 100%
     );
     background-size: 200% 100%;
@@ -158,8 +169,8 @@
 }
 
 @keyframes pulse-gold {
-  0%, 100% { box-shadow: 0 0 0 0 rgba(201, 168, 76, 0.4); }
-  50% { box-shadow: 0 0 0 8px rgba(201, 168, 76, 0); }
+  0%, 100% { box-shadow: 0 0 0 0 rgb(var(--gold-rgb) / 0.4); }
+  50% { box-shadow: 0 0 0 8px rgb(var(--gold-rgb) / 0); }
 }
 
 .animate-fade-in {
