@@ -83,9 +83,9 @@ async function seedDemo() {
     { produtoId: insertedProducts[0].id, nome: "Garrafa 600 ml", unidade: "unidade", tipoSaldo: "unidades_fechadas", fatorBase: 1, precoCentavos: 990 },
     { produtoId: insertedProducts[0].id, nome: "Caixa com 12", unidade: "caixa", tipoSaldo: "unidades_fechadas", fatorBase: 12, precoCentavos: 10800 },
     { produtoId: insertedProducts[3].id, nome: "Copão 500 ml", unidade: "unidade", tipoSaldo: "unidades_fechadas", fatorBase: 1, precoCentavos: 1800 },
-    { produtoId: insertedProducts[11].id, nome: "Garrafa 1 L", unidade: "litro", tipoSaldo: "unidades_fechadas", fatorBase: 1, precoCentavos: 11000 },
+    { produtoId: insertedProducts[11].id, nome: "Garrafa 1 L", unidade: "litro", tipoSaldo: "volume_aberto_ml", fatorBase: 1000, precoCentavos: 11000 },
     { produtoId: insertedProducts[11].id, nome: "Dose 50 ml", unidade: "dose", tipoSaldo: "volume_aberto_ml", fatorBase: 50, precoCentavos: 1600 },
-    { produtoId: insertedProducts[13].id, nome: "Garrafa 1 L", unidade: "litro", tipoSaldo: "unidades_fechadas", fatorBase: 1, precoCentavos: 2500 },
+    { produtoId: insertedProducts[13].id, nome: "Garrafa 1 L", unidade: "litro", tipoSaldo: "volume_aberto_ml", fatorBase: 1000, precoCentavos: 2500 },
   ]).returning();
 
   await db.insert(fichaTecnicaItem).values([

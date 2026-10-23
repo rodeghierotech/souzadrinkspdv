@@ -14,6 +14,16 @@ test("converte caixas e doses para a unidade base da apresentação", () => {
   assert.throws(() => converterApresentacao(fatorMaximo, 2), /inteiro seguro/i);
 });
 
+test("converte litro para mililitros do saldo de volume aberto", () => {
+  const litro = { unidade: "litro" as const, tipoSaldo: "volume_aberto_ml" as const, fatorBase: 1000 };
+
+  assert.equal(converterApresentacao(litro, 2), 2000);
+  assert.throws(
+    () => converterApresentacao({ ...litro, tipoSaldo: "unidades_fechadas" as const }),
+    /não corresponde ao tipo de saldo/i,
+  );
+});
+
 test("planeja abrir embalagem quando o volume aberto não cobre o consumo", () => {
   const plano = planejarConsumoEstoque({
     produtoId: 42,

@@ -1,7 +1,7 @@
 import type { VendaAPI } from "@/hooks/use-vendas";
 import { BRAND_NAME, BRAND_TAGLINE } from "@/lib/brand";
 
-export type ReceiptKind = "venda" | "recebimento_comanda" | "abertura_caixa" | "fechamento_caixa";
+export type ReceiptKind = "venda" | "recebimento_comanda" | "abertura_caixa" | "fechamento_caixa" | "sangria_caixa";
 export type ReceiptDocument = {
   kind: ReceiptKind;
   title: string;

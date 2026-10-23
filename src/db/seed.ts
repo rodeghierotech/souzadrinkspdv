@@ -38,7 +38,7 @@ async function seed() {
     const whisky = cadastrados.get("Whisky Red Label 1L");
     const apresentacoes: Array<typeof produtoApresentacao.$inferInsert> = [];
     if (heineken?.tipoEstoque === "unidade") apresentacoes.push({ produtoId: heineken.id, nome: "Garrafa 600 ml", unidade: "unidade", tipoSaldo: "unidades_fechadas", fatorBase: 1, precoCentavos: 1200 }, { produtoId: heineken.id, nome: "Caixa com 12", unidade: "caixa", tipoSaldo: "unidades_fechadas", fatorBase: 12, precoCentavos: 13200 });
-    if (whisky?.tipoEstoque === "liquido") apresentacoes.push({ produtoId: whisky.id, nome: "Garrafa 1 L", unidade: "litro", tipoSaldo: "unidades_fechadas", fatorBase: 1, precoCentavos: 11000 }, { produtoId: whisky.id, nome: "Dose 50 ml", unidade: "dose", tipoSaldo: "volume_aberto_ml", fatorBase: 50, precoCentavos: 1600 });
+    if (whisky?.tipoEstoque === "liquido") apresentacoes.push({ produtoId: whisky.id, nome: "Garrafa 1 L", unidade: "litro", tipoSaldo: "volume_aberto_ml", fatorBase: 1000, precoCentavos: 11000 }, { produtoId: whisky.id, nome: "Dose 50 ml", unidade: "dose", tipoSaldo: "volume_aberto_ml", fatorBase: 50, precoCentavos: 1600 });
     for (const apresentacao of apresentacoes) {
       const [existente] = await tx.select().from(produtoApresentacao).where(and(eq(produtoApresentacao.produtoId, apresentacao.produtoId), eq(produtoApresentacao.nome, apresentacao.nome))).limit(1);
       if (!existente) await tx.insert(produtoApresentacao).values(apresentacao);

@@ -282,6 +282,17 @@ export const caixaSessao = pgTable("caixa_sessao", {
   fechadaAt: timestamp("fechada_at", { withTimezone: true, mode: "date" }),
 });
 
+export const sangriaCaixa = pgTable("sangria_caixa", {
+  id: serial("id").primaryKey(),
+  caixaId: integer("caixa_id").notNull().references(() => caixaSessao.id),
+  valorCentavos: bigint("valor_centavos", { mode: "number" }).notNull(),
+  motivo: text("motivo").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull().defaultNow(),
+}, (table) => ({
+  idx_caixa: index("idx_sangria_caixa").on(table.caixaId),
+  valor_positivo: check("ck_sangria_valor_positivo", sql`${table.valorCentavos} > 0`),
+}));
+
 export const consumo = pgTable("consumo", {
   id: serial("id").primaryKey(),
   caixaId: integer("caixa_id").notNull().references(() => caixaSessao.id),
@@ -442,6 +453,8 @@ export type MovimentoEstoque = typeof movimentoEstoque.$inferSelect;
 export type NovoMovimentoEstoque = typeof movimentoEstoque.$inferInsert;
 export type CaixaSessao = typeof caixaSessao.$inferSelect;
 export type NovaCaixaSessao = typeof caixaSessao.$inferInsert;
+export type SangriaCaixa = typeof sangriaCaixa.$inferSelect;
+export type NovaSangriaCaixa = typeof sangriaCaixa.$inferInsert;
 export type Consumo = typeof consumo.$inferSelect;
 export type NovoConsumo = typeof consumo.$inferInsert;
 export type ConsumoItem = typeof consumoItem.$inferSelect;

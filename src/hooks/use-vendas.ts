@@ -79,7 +79,7 @@ export interface VendaAPI {
   destinos?: { label: string; tipo: "imediato" | "comanda"; valorCentavos: number; saldoRestanteCentavos: number | null }[];
   historicoId?: string;
   origem?: "legado" | "novo";
-  tipo?: "venda" | "recebimento_comanda" | "debito_comanda" | "abertura_caixa" | "fechamento_caixa";
+  tipo?: "venda" | "recebimento_comanda" | "debito_comanda" | "abertura_caixa" | "fechamento_caixa" | "sangria_caixa";
   statusHistorico?: "confirmado" | "pendente" | "estornado";
   formaPagamentoLabel?: string;
   totalCentavos?: number;

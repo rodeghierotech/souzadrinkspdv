@@ -9,6 +9,8 @@ export function CashSummary({ caixa }: { caixa: NonNullable<CaixaAtualAPI> }) {
     ["Dinheiro", totais.totalDinheiroCentavos],
     ["PIX", totais.totalPixCentavos],
     ["Cartão", totais.totalCartaoCentavos],
+    ...(totais.totalSangriasCentavos ? [["Sangrias", totais.totalSangriasCentavos], ["Dinheiro físico", totais.dinheiroFisicoEsperadoCentavos]] as const : []),
+    ...(sessao.status === "fechado" && sessao.valorEsperadoDinheiroCentavos != null && sessao.valorContadoCentavos != null ? [["Retirado", sessao.valorEsperadoDinheiroCentavos - sessao.valorContadoCentavos], ["Fica no caixa", sessao.valorContadoCentavos]] as const : []),
   ] as const;
   return <section aria-label="Resumo do caixa" className="space-y-3">
     <div className="flex flex-wrap items-center gap-2"><h2 className="font-semibold">Caixa de {sessao.dataOperacional}</h2><span className={`rounded-full px-2 py-1 text-xs ${sessao.status === "aberto" ? "bg-green-500/10 text-green-400" : "bg-surface-hover text-text-muted"}`}>{sessao.status === "aberto" ? "Aberto" : "Fechado"}</span></div>

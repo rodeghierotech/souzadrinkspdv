@@ -9,6 +9,7 @@ import {
   rateio,
   recebimento,
   recebimentoParcela,
+  sangriaCaixa,
   venda,
   vendaItem,
   type FormaPagamento,
@@ -16,7 +17,7 @@ import {
 import { dataOperacional } from "@/lib/domain/business-date";
 
 export type OrigemHistorico = "legado" | "novo";
-export type TipoHistorico = "venda" | "recebimento_comanda" | "debito_comanda" | "abertura_caixa" | "fechamento_caixa";
+export type TipoHistorico = "venda" | "recebimento_comanda" | "debito_comanda" | "abertura_caixa" | "fechamento_caixa" | "sangria_caixa";
 export type StatusHistorico = "confirmado" | "pendente" | "estornado";
 
 export type RegistroHistorico = {
@@ -147,8 +148,8 @@ export function ordenarEFiltrarHistorico(registros: RegistroHistorico[], filtros
 }
 
 export async function listarHistorico(filtros: FiltrosHistorico = {}, conexao: PostgresDb = obterDbPostgres()): Promise<RegistroHistorico[]> {
-  const [vendasLegadas, itensLegados, consumos, itensNovos, rateios, recebimentos, parcelas, comandas, clientes, lancamentos, caixas] = await Promise.all([
-    conexao.select().from(venda), conexao.select().from(vendaItem), conexao.select().from(consumo), conexao.select().from(consumoItem), conexao.select().from(rateio), conexao.select().from(recebimento), conexao.select().from(recebimentoParcela), conexao.select().from(comanda), conexao.select().from(cliente), conexao.select().from(comandaLancamento), conexao.select().from(caixaSessao),
+  const [vendasLegadas, itensLegados, consumos, itensNovos, rateios, recebimentos, parcelas, comandas, clientes, lancamentos, caixas, sangrias] = await Promise.all([
+    conexao.select().from(venda), conexao.select().from(vendaItem), conexao.select().from(consumo), conexao.select().from(consumoItem), conexao.select().from(rateio), conexao.select().from(recebimento), conexao.select().from(recebimentoParcela), conexao.select().from(comanda), conexao.select().from(cliente), conexao.select().from(comandaLancamento), conexao.select().from(caixaSessao), conexao.select().from(sangriaCaixa),
   ]);
 
   const itensLegadosPorVenda = new Map<number, typeof itensLegados>();
@@ -381,9 +382,20 @@ export async function listarHistorico(filtros: FiltrosHistorico = {}, conexao: P
         createdAt: iso(caixa.fechadaAt),
         itens: [],
         parcelas: parcelasFechamento,
-        detalhes: [{ label: "Data operacional", value: caixa.dataOperacional }],
+        detalhes: [
+          { label: "Data operacional", value: caixa.dataOperacional },
+          ...(caixa.valorEsperadoDinheiroCentavos != null && caixa.valorContadoCentavos != null ? [
+            { label: "Valor retirado", value: String(caixa.valorEsperadoDinheiroCentavos - caixa.valorContadoCentavos) },
+            { label: "Fica no caixa", value: String(caixa.valorContadoCentavos) },
+          ] : []),
+        ],
       });
     }
+  }
+  const caixasPorId = new Map(caixas.map((caixa) => [caixa.id, caixa]));
+  for (const sangria of sangrias) {
+    const caixa = caixasPorId.get(sangria.caixaId);
+    registros.push({ historicoId: `caixa:sangria:${sangria.id}`, origem: "novo", tipo: "sangria_caixa", statusHistorico: "confirmado", id: sangria.id, total: sangria.valorCentavos / 100, totalCentavos: sangria.valorCentavos, descontoValor: null, descontoPercentual: null, totalFinal: sangria.valorCentavos / 100, formaPagamento: null, formaPagamentoLabel: "Sangria de caixa", valorRecebido: null, troco: null, createdAt: iso(sangria.createdAt), itens: [], detalhes: [{ label: "Motivo", value: sangria.motivo }, ...(caixa ? [{ label: "Data operacional", value: caixa.dataOperacional }] : [])] });
   }
 
   return ordenarEFiltrarHistorico(registros, filtros);

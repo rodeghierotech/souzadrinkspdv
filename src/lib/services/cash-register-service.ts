@@ -1,11 +1,11 @@
 import { and, eq, inArray } from "drizzle-orm";
 import { obterDbPostgres, type PostgresDb, type PostgresTransaction } from "../../db/postgres";
-import { caixaSessao, comandaLancamento, consumo, consumoItem, rateio, recebimento, recebimentoParcela, type CaixaSessao } from "../../db/schema.postgres";
+import { caixaSessao, comandaLancamento, consumo, consumoItem, rateio, recebimento, recebimentoParcela, sangriaCaixa, type CaixaSessao } from "../../db/schema.postgres";
 import { dataOperacional } from "../domain/business-date";
 
 export type CaixaTx = PostgresTransaction;
 type Conexao = PostgresDb | CaixaTx;
-export type TotaisCaixa = { totalDinheiroCentavos: number; totalPixCentavos: number; totalCartaoCentavos: number; totalRecebidoCentavos: number; totalVendidoCentavos: number; totalPendenteSessaoCentavos: number; comandasPendentes: number; };
+export type TotaisCaixa = { totalDinheiroCentavos: number; totalPixCentavos: number; totalCartaoCentavos: number; totalRecebidoCentavos: number; totalVendidoCentavos: number; totalPendenteSessaoCentavos: number; comandasPendentes: number; totalSangriasCentavos: number; dinheiroFisicoEsperadoCentavos: number; };
 
 export class ErroCaixaFechado extends Error {
   readonly code = "CAIXA_FECHADO";
@@ -64,7 +64,11 @@ export async function obterResumoOperacionalCaixa(sessao: CaixaSessao, conexao: 
     if (saldo > 0) comandasComSaldo.add(parte.comandaId!);
   }
   const totalRecebidoCentavos = somarCentavos(somarCentavos(totalDinheiroCentavos, totalPixCentavos), totalCartaoCentavos);
-  return { totalDinheiroCentavos, totalPixCentavos, totalCartaoCentavos, totalRecebidoCentavos, totalVendidoCentavos, totalPendenteSessaoCentavos, comandasPendentes: comandasComSaldo.size };
+  const sangrias = await conexao.select({ valorCentavos: sangriaCaixa.valorCentavos }).from(sangriaCaixa).where(eq(sangriaCaixa.caixaId, sessao.id));
+  const totalSangriasCentavos = sangrias.reduce((total, sangria) => somarCentavos(total, sangria.valorCentavos), 0);
+  const dinheiroAntesDasSangrias = somarCentavos(sessao.fundoInicialCentavos, totalDinheiroCentavos);
+  const dinheiroFisicoEsperadoCentavos = dinheiroAntesDasSangrias - totalSangriasCentavos;
+  return { totalDinheiroCentavos, totalPixCentavos, totalCartaoCentavos, totalRecebidoCentavos, totalVendidoCentavos, totalPendenteSessaoCentavos, comandasPendentes: comandasComSaldo.size, totalSangriasCentavos, dinheiroFisicoEsperadoCentavos };
 }
 
 export const obterTotaisCaixa = obterResumoOperacionalCaixa;
@@ -99,13 +103,32 @@ export async function abrirCaixa(fundoInicialCentavos: number, conexao: Postgres
   });
 }
 
-export async function fecharCaixa(caixaId: number, conexao: PostgresDb = obterDbPostgres(), agora = new Date()): Promise<CaixaSessao> {
+export async function registrarSangria(input: { caixaId: number; valorCentavos: number; motivo: string }, conexao: PostgresDb = obterDbPostgres(), agora = new Date()) {
+  if (!Number.isSafeInteger(input.caixaId) || input.caixaId <= 0) throw new RangeError("ID do caixa inválido.");
+  if (!Number.isSafeInteger(input.valorCentavos) || input.valorCentavos <= 0) throw new RangeError("Valor da sangria deve ser positivo em centavos.");
+  const motivo = input.motivo?.trim();
+  if (!motivo) throw new RangeError("Motivo da sangria é obrigatório.");
+  return conexao.transaction(async (tx) => {
+    const [aberto] = await tx.select().from(caixaSessao).where(and(eq(caixaSessao.id, input.caixaId), eq(caixaSessao.status, "aberto"))).limit(1);
+    if (!aberto) throw new ErroCaixaFechado("Este caixa não está aberto para registrar sangria.");
+    const totais = await obterResumoOperacionalCaixa(aberto, tx);
+    if (input.valorCentavos > totais.dinheiroFisicoEsperadoCentavos) throw new RangeError("A sangria não pode ser maior que o dinheiro físico disponível no caixa.");
+    const [sangria] = await tx.insert(sangriaCaixa).values({ caixaId: aberto.id, valorCentavos: input.valorCentavos, motivo, createdAt: agora }).returning();
+    return sangria;
+  });
+}
+
+export async function fecharCaixa(caixaId: number, conexao: PostgresDb = obterDbPostgres(), agora = new Date(), valorRetiradoCentavos = 0): Promise<CaixaSessao> {
   if (!Number.isSafeInteger(caixaId) || caixaId <= 0) throw new RangeError("ID do caixa inválido.");
+  if (!Number.isSafeInteger(valorRetiradoCentavos) || valorRetiradoCentavos < 0 || valorRetiradoCentavos % 100 !== 0) throw new RangeError("Valor retirado deve ser um valor inteiro em reais.");
   return conexao.transaction(async (tx) => {
     const [aberto] = await tx.select().from(caixaSessao).where(and(eq(caixaSessao.id, caixaId), eq(caixaSessao.status, "aberto"))).limit(1);
     if (!aberto) throw new ErroCaixaFechado("Este caixa não está aberto para fechamento. Atualize a página antes de continuar.");
     const totais = await obterResumoOperacionalCaixa(aberto, tx);
-    const [fechado] = await tx.update(caixaSessao).set({ status: "fechado", totalDinheiroCentavos: totais.totalDinheiroCentavos, totalPixCentavos: totais.totalPixCentavos, totalCartaoCentavos: totais.totalCartaoCentavos, valorEsperadoDinheiroCentavos: null, valorContadoCentavos: null, diferencaCentavos: null, observacaoFechamento: null, fechadaAt: agora }).where(and(eq(caixaSessao.id, aberto.id), eq(caixaSessao.status, "aberto"))).returning();
+    const valorEsperadoDinheiroCentavos = totais.dinheiroFisicoEsperadoCentavos;
+    if (valorRetiradoCentavos > valorEsperadoDinheiroCentavos) throw new RangeError("O valor retirado não pode ser maior que o dinheiro esperado no caixa.");
+    const valorContadoCentavos = valorEsperadoDinheiroCentavos - valorRetiradoCentavos;
+    const [fechado] = await tx.update(caixaSessao).set({ status: "fechado", totalDinheiroCentavos: totais.totalDinheiroCentavos, totalPixCentavos: totais.totalPixCentavos, totalCartaoCentavos: totais.totalCartaoCentavos, valorEsperadoDinheiroCentavos, valorContadoCentavos, diferencaCentavos: -valorRetiradoCentavos, observacaoFechamento: null, fechadaAt: agora }).where(and(eq(caixaSessao.id, aberto.id), eq(caixaSessao.status, "aberto"))).returning();
     if (!fechado) throw new ErroCaixaFechado();
     return fechado;
   });

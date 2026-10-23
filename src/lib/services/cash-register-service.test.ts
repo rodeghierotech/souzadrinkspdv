@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { eq } from "drizzle-orm";
 import { createTestDb } from "../../test/create-test-db";
-import { caixaSessao, cliente, comanda, comandaLancamento, compraEstoque, consumo, consumoItem, despesa, produto, rateio, recebimento, recebimentoParcela } from "../../db/schema.postgres";
-import { abrirCaixa, exigirCaixaAberto, fecharCaixa, obterCaixaAtual, obterResumoOperacionalCaixa } from "./cash-register-service";
+import { caixaSessao, cliente, comanda, comandaLancamento, compraEstoque, consumo, consumoItem, despesa, produto, rateio, recebimento, recebimentoParcela, sangriaCaixa } from "../../db/schema.postgres";
+import { abrirCaixa, exigirCaixaAberto, fecharCaixa, obterCaixaAtual, obterResumoOperacionalCaixa, registrarSangria } from "./cash-register-service";
 import { atualizarDespesa, criarDespesa, excluirDespesa, listarDespesas, obterResumoMensal } from "./finance-service";
 
 const dia = new Date("2026-10-02T15:00:00.000Z");
@@ -56,14 +56,51 @@ test("fechamento fotografa parcelas confirmadas sem exigir contagem física", as
     await registrarRecebimento(f, aberto.id, dia, [{ formaPagamento: "dinheiro", valorCentavos: 800 }, { formaPagamento: "pix", valorCentavos: 300 }], "confirmado", { recebido: 1000, troco: 200 });
     await registrarRecebimento(f, aberto.id, dia, [{ formaPagamento: "cartao", valorCentavos: 500 }]);
     await registrarRecebimento(f, aberto.id, dia, [{ formaPagamento: "dinheiro", valorCentavos: 900 }], "estornado");
-    const fechamento = await fecharCaixa(aberto.id, f.db, dia);
+    const fechamento = await fecharCaixa(aberto.id, f.db, dia, 1200);
     assert.equal(fechamento.totalDinheiroCentavos, 800);
     assert.equal(fechamento.totalPixCentavos, 300);
     assert.equal(fechamento.totalCartaoCentavos, 500);
-    assert.equal(fechamento.valorEsperadoDinheiroCentavos, null);
-    assert.equal(fechamento.valorContadoCentavos, null);
-    assert.equal(fechamento.diferencaCentavos, null);
+    assert.equal(fechamento.valorEsperadoDinheiroCentavos, 1800);
+    assert.equal(fechamento.valorContadoCentavos, 600);
+    assert.equal(fechamento.diferencaCentavos, -1200);
     assert.equal((await obterCaixaAtual(f.db, dia))?.sessao.status, "fechado");
+  } finally { await f.close(); }
+});
+
+test("recusa retirada maior que o dinheiro físico esperado no caixa", async () => {
+  const f = await createTestDb();
+  try {
+    const aberto = await abrirCaixa(1000, f.db, dia);
+    await registrarRecebimento(f, aberto.id, dia, [{ formaPagamento: "dinheiro", valorCentavos: 500 }]);
+    await assert.rejects(fecharCaixa(aberto.id, f.db, dia, 2000), /retirado.*maior/i);
+    assert.equal((await f.db.select().from(caixaSessao).where(eq(caixaSessao.id, aberto.id)))[0]?.status, "aberto");
+  } finally { await f.close(); }
+});
+
+test("sangria reduz apenas o dinheiro físico esperado e é considerada no fechamento", async () => {
+  const f = await createTestDb();
+  try {
+    const aberto = await abrirCaixa(1000, f.db, dia);
+    await registrarRecebimento(f, aberto.id, dia, [{ formaPagamento: "dinheiro", valorCentavos: 800 }, { formaPagamento: "pix", valorCentavos: 500 }]);
+    const sangria = await registrarSangria({ caixaId: aberto.id, valorCentavos: 500, motivo: "Cofre" }, f.db, dia);
+    const resumo = await obterResumoOperacionalCaixa(aberto, f.db);
+    assert.equal(sangria.motivo, "Cofre");
+    assert.equal((await f.db.select().from(sangriaCaixa)).length, 1);
+    assert.equal(resumo.totalDinheiroCentavos, 800);
+    assert.equal(resumo.totalSangriasCentavos, 500);
+    assert.equal(resumo.dinheiroFisicoEsperadoCentavos, 1300);
+    const fechado = await fecharCaixa(aberto.id, f.db, dia, 300);
+    assert.equal(fechado.valorEsperadoDinheiroCentavos, 1300);
+    assert.equal(fechado.valorContadoCentavos, 1000);
+  } finally { await f.close(); }
+});
+
+test("recusa sangria acima do dinheiro físico disponível", async () => {
+  const f = await createTestDb();
+  try {
+    const aberto = await abrirCaixa(1000, f.db, dia);
+    await assert.rejects(registrarSangria({ caixaId: aberto.id, valorCentavos: 1001, motivo: "Cofre" }, f.db, dia), /sangria.*maior/i);
+    assert.equal((await f.db.select().from(sangriaCaixa)).length, 0);
   } finally { await f.close(); }
 });
 
@@ -112,8 +149,8 @@ test("despesa e compra afetam resultado mensal, sem alterar caixa físico; pend�
     assert.equal(resumo.resultadoCentavos, 1000);
     assert.equal(resumo.pendenteComandasCentavos, 1200);
     const fechado = await fecharCaixa(aberto.id, f.db, dia);
-    assert.equal(fechado.valorEsperadoDinheiroCentavos, null);
-    assert.equal((await f.db.select().from(caixaSessao).where(eq(caixaSessao.id, aberto.id)))[0]?.diferencaCentavos, null);
+    assert.equal(fechado.valorEsperadoDinheiroCentavos, 3500);
+    assert.equal((await f.db.select().from(caixaSessao).where(eq(caixaSessao.id, aberto.id)))[0]?.diferencaCentavos, 0);
   } finally { await f.close(); }
 });
 
