@@ -19,7 +19,7 @@ export function CashWithdrawalForm({ caixa, onReceipt }: { caixa: NonNullable<Ca
       const result = await mutation.mutateAsync({ caixaId: caixa.sessao.id, valorCentavos, motivo });
       if (!result) throw new Error("Não foi possível atualizar o caixa após a sangria.");
       setValor(""); setMotivo("");
-      onReceipt({ kind: "sangria_caixa", title: "Sangria de caixa", identifier: `Caixa #${caixa.sessao.id} · ${caixa.sessao.dataOperacional}`, issuedAt: new Date().toISOString(), totalCentavos: valorCentavos, items: [{ label: "Valor retirado", valueCentavos }], payments: [], details: [{ label: "Motivo", value: motivo.trim() }, { label: "Dinheiro restante", value: formatarCentavos(result.totais.dinheiroFisicoEsperadoCentavos) }], note: "Sangria não altera vendas nem o resultado financeiro." });
+      onReceipt({ kind: "sangria_caixa", title: "Sangria de caixa", identifier: `Caixa #${caixa.sessao.id} · ${caixa.sessao.dataOperacional}`, issuedAt: new Date().toISOString(), totalCentavos: valorCentavos, items: [{ label: "Valor retirado", valueCentavos: valorCentavos }], payments: [], details: [{ label: "Motivo", value: motivo.trim() }, { label: "Dinheiro restante", value: formatarCentavos(result.totais.dinheiroFisicoEsperadoCentavos) }], note: "Sangria não altera vendas nem o resultado financeiro." });
       toast.success("Sangria registrada");
     } catch (error) { toast.error(error instanceof Error ? error.message : "Erro ao registrar sangria"); }
   }
