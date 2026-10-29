@@ -15,6 +15,9 @@ test("baseline PostgreSQL inicia estoque mínimo sem alterar apresentações e m
     assert.equal((await f.db.select().from(produto).where(eq(produto.id, cerveja.id)))[0].estoqueMinimo, 5);
     assert.equal((await f.db.select().from(produtoApresentacao))[0].id, apresentacao.id);
     assert.equal((await f.db.select().from(movimentoEstoque))[0].id, movimento.id);
-    await assert.rejects(() => f.db.update(produto).set({ estoqueMinimo: -1 }).where(eq(produto.id, cerveja.id)), /check|constraint/i);
+    await assert.rejects(
+      () => f.db.update(produto).set({ estoqueMinimo: -1 }).where(eq(produto.id, cerveja.id)),
+      (error: unknown) => (error as { cause?: { code?: string } }).cause?.code === "23514",
+    );
   } finally { await f.close(); }
 });

@@ -19,7 +19,7 @@ test("converte litro para mililitros do saldo de volume aberto", () => {
 
   assert.equal(converterApresentacao(litro, 2), 2000);
   assert.throws(
-    () => converterApresentacao({ ...litro, tipoSaldo: "unidades_fechadas" as const }),
+    () => converterApresentacao({ ...litro, tipoSaldo: "unidades_fechadas" as const }, 1),
     /não corresponde ao tipo de saldo/i,
   );
 });

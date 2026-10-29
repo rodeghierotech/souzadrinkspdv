@@ -10,6 +10,9 @@ test("baseline PostgreSQL preserva metadados opcionais e protege nova chave de c
     assert.equal(legada.idempotencyKey, null);
     assert.equal(legada.requestFingerprint, null);
     await f.db.insert(compraEstoque).values({ data: "2026-10-02", custoTotalCentavos: 200, idempotencyKey: "compra-nova", requestFingerprint: "fingerprint" });
-    await assert.rejects(() => f.db.insert(compraEstoque).values({ data: "2026-10-03", custoTotalCentavos: 300, idempotencyKey: "compra-nova", requestFingerprint: "outro" }), /unique|duplicate/i);
+    await assert.rejects(
+      () => f.db.insert(compraEstoque).values({ data: "2026-10-03", custoTotalCentavos: 300, idempotencyKey: "compra-nova", requestFingerprint: "outro" }),
+      (error: unknown) => (error as { cause?: { code?: string } }).cause?.code === "23505",
+    );
   } finally { await f.close(); }
 });
