@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { obterDbPostgres } from "@/db/postgres";
 import { produto, produtoApresentacao, tiposEstoque, unidadesApresentacao } from "@/db/schema.postgres";
-import { eq, like, and, desc, or, inArray } from "drizzle-orm";
+import { eq, ilike, and, desc, or, inArray } from "drizzle-orm";
 import { z } from "zod";
 import { auth } from "@/lib/auth";
 import { headers } from "next/headers";
@@ -60,8 +60,8 @@ export async function GET(request: NextRequest) {
     if (search) {
       conditions.push(
         or(
-          like(produto.nome, `%${search}%`),
-          like(produto.codigoBarras, `%${search}%`)
+          ilike(produto.nome, `%${search}%`),
+          ilike(produto.codigoBarras, `%${search}%`)
         )!
       );
     }

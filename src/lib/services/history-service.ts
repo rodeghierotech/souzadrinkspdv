@@ -27,6 +27,7 @@ export type RegistroHistorico = {
   tipo: TipoHistorico;
   statusHistorico: StatusHistorico;
   id: number;
+  consumoId?: number;
   total: number;
   totalCentavos: number;
   descontoValor: number | null;
