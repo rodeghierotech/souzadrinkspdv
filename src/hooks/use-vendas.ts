@@ -87,6 +87,7 @@ export interface VendaAPI {
   clienteLabel?: string | null;
   saldoRestanteCentavos?: number | null;
   detalhes?: { label: string; value: string }[];
+  podeCancelar?: boolean;
 }
 
 export interface CartItem {
@@ -193,6 +194,25 @@ export function useFinalizarVenda() {
         qc.invalidateQueries({ queryKey: ["estoque", "movimentos"] }),
         qc.invalidateQueries({ queryKey: ["produtos"] }),
         qc.invalidateQueries({ queryKey: ["dashboard"] }),
+      ]);
+    },
+  });
+}
+
+export function useCancelarVenda() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (consumoId: number) => {
+      const res = await fetch(`${API}/${consumoId}/cancelar`, { method: "POST" });
+      const json = await lerJsonHttp(res);
+      if (!res.ok) throw new Error(mensagemErroHttp(json, "Não foi possível cancelar a venda."));
+      return json.data;
+    },
+    onSuccess: async () => {
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: vendaKeys.all }), qc.invalidateQueries({ queryKey: ["caixa"] }),
+        qc.invalidateQueries({ queryKey: ["comandas"] }), qc.invalidateQueries({ queryKey: ["estoque"] }),
+        qc.invalidateQueries({ queryKey: ["financeiro"] }), qc.invalidateQueries({ queryKey: ["dashboard"] }),
       ]);
     },
   });

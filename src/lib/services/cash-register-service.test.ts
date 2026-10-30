@@ -3,7 +3,7 @@ import test from "node:test";
 import { eq } from "drizzle-orm";
 import { createTestDb } from "../../test/create-test-db";
 import { caixaSessao, cliente, comanda, comandaLancamento, compraEstoque, consumo, consumoItem, despesa, produto, rateio, recebimento, recebimentoParcela, sangriaCaixa } from "../../db/schema.postgres";
-import { abrirCaixa, exigirCaixaAberto, fecharCaixa, obterCaixaAtual, obterResumoOperacionalCaixa, registrarSangria } from "./cash-register-service";
+import { abrirCaixa, cancelarAberturaCaixa, cancelarFechamentoCaixa, exigirCaixaAberto, fecharCaixa, obterCaixaAtual, obterResumoOperacionalCaixa, registrarSangria } from "./cash-register-service";
 import { atualizarDespesa, criarDespesa, excluirDespesa, listarDespesas, obterResumoMensal } from "./finance-service";
 
 const dia = new Date("2026-10-02T15:00:00.000Z");
@@ -26,6 +26,43 @@ test("impede segundo caixa na mesma data, inclusive após fechamento", async () 
     await fecharCaixa(aberto.id, f.db, dia);
     await assert.rejects(abrirCaixa(0, f.db, dia), /já existe/i);
     assert.equal((await f.db.select().from(caixaSessao)).length, 1);
+  } finally { await f.close(); }
+});
+
+test("cancelar abertura sem movimentos preserva o registro e permite nova abertura no dia", async () => {
+  const f = await createTestDb();
+  try {
+    const aberto = await abrirCaixa(1000, f.db, dia);
+    const cancelado = await cancelarAberturaCaixa(aberto.id, f.db, dia);
+    assert.equal(cancelado.status, "cancelado");
+    assert.equal(cancelado.canceladaAt?.toISOString(), dia.toISOString());
+    const reaberto = await abrirCaixa(500, f.db, dia);
+    assert.notEqual(reaberto.id, aberto.id);
+    assert.equal((await f.db.select().from(caixaSessao)).length, 2);
+  } finally { await f.close(); }
+});
+
+test("cancelamento de abertura recusa caixa que já possui movimentação", async () => {
+  const f = await createTestDb();
+  try {
+    const aberto = await abrirCaixa(0, f.db, dia);
+    await registrarRecebimento(f, aberto.id, dia, [{ formaPagamento: "pix", valorCentavos: 100 }]);
+    await assert.rejects(cancelarAberturaCaixa(aberto.id, f.db, dia), /movimenta/i);
+    assert.equal((await f.db.select().from(caixaSessao))[0]?.status, "aberto");
+  } finally { await f.close(); }
+});
+
+test("cancelar fechamento reabre a sessão e recusa quando há caixa posterior aberto", async () => {
+  const f = await createTestDb();
+  try {
+    const aberto = await abrirCaixa(0, f.db, dia);
+    await fecharCaixa(aberto.id, f.db, dia);
+    const reaberto = await cancelarFechamentoCaixa(aberto.id, f.db, dia);
+    assert.equal(reaberto.status, "aberto");
+    assert.equal(reaberto.fechamentoCanceladoAt?.toISOString(), dia.toISOString());
+    await fecharCaixa(aberto.id, f.db, dia);
+    await abrirCaixa(0, f.db, diaSeguinte);
+    await assert.rejects(cancelarFechamentoCaixa(aberto.id, f.db, diaSeguinte), /outro caixa aberto/i);
   } finally { await f.close(); }
 });
 

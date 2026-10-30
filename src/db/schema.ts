@@ -75,7 +75,7 @@ export const tiposMovimentoEstoque = ["saldo_inicial", "compra", "venda", "abert
 export type TipoMovimentoEstoque = (typeof tiposMovimentoEstoque)[number];
 export const destinosRateio = ["pagamento_imediato", "comanda"] as const;
 export type DestinoRateio = (typeof destinosRateio)[number];
-export const statusCaixa = ["aberto", "fechado"] as const;
+export const statusCaixa = ["aberto", "fechado", "cancelado"] as const;
 export type StatusCaixa = (typeof statusCaixa)[number];
 export const tiposLancamentoComanda = ["debito", "credito"] as const;
 export type TipoLancamentoComanda = (typeof tiposLancamentoComanda)[number];
@@ -268,7 +268,7 @@ export const movimentoEstoque = sqliteTable("movimento_estoque", {
 
 export const caixaSessao = sqliteTable("caixa_sessao", {
   id: integer("id").primaryKey({ autoIncrement: true }),
-  dataOperacional: text("data_operacional").notNull().unique(),
+  dataOperacional: text("data_operacional").notNull(),
   status: text("status", { enum: statusCaixa }).notNull().default("aberto"),
   fundoInicialCentavos: integer("fundo_inicial_centavos").notNull(),
   totalDinheiroCentavos: integer("total_dinheiro_centavos").notNull().default(0),
@@ -280,7 +280,11 @@ export const caixaSessao = sqliteTable("caixa_sessao", {
   observacaoFechamento: text("observacao_fechamento"),
   abertaAt: integer("aberta_at", { mode: "timestamp" }).notNull().default(sql`(unixepoch())`),
   fechadaAt: integer("fechada_at", { mode: "timestamp" }),
-});
+  canceladaAt: integer("cancelada_at", { mode: "timestamp" }),
+  fechamentoCanceladoAt: integer("fechamento_cancelado_at", { mode: "timestamp" }),
+}, (table) => ({
+  dataOperacionalAtiva: uniqueIndex("caixa_sessao_data_operacional_ativa_unique").on(table.dataOperacional).where(sql`${table.status} <> 'cancelado'`),
+}));
 
 export const consumo = sqliteTable("consumo", {
   id: integer("id").primaryKey({ autoIncrement: true }),

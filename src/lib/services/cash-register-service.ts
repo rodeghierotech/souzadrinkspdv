@@ -75,7 +75,8 @@ export const obterTotaisCaixa = obterResumoOperacionalCaixa;
 
 export async function obterCaixaAtual(conexao: Conexao = obterDbPostgres(), agora = new Date()) {
   const hoje = dataOperacional(agora);
-  const [sessaoHoje] = await conexao.select().from(caixaSessao).where(eq(caixaSessao.dataOperacional, hoje)).limit(1);
+  const sessoesHoje = await conexao.select().from(caixaSessao).where(eq(caixaSessao.dataOperacional, hoje));
+  const sessaoHoje = sessoesHoje.find((sessao) => sessao.status !== "cancelado");
   const [sessaoAberta] = await conexao.select().from(caixaSessao).where(eq(caixaSessao.status, "aberto")).limit(1);
   const sessao = sessaoAberta ?? sessaoHoje;
   return sessao ? { sessao, totais: await obterResumoOperacionalCaixa(sessao, conexao), dataOperacionalHoje: hoje, caixaAnteriorAberto: sessao.status === "aberto" && sessao.dataOperacional !== hoje } : null;
@@ -83,7 +84,8 @@ export async function obterCaixaAtual(conexao: Conexao = obterDbPostgres(), agor
 
 export async function exigirCaixaAberto(tx: CaixaTx, agora = new Date()): Promise<CaixaSessao> {
   const hoje = dataOperacional(agora);
-  const [sessaoHoje] = await tx.select().from(caixaSessao).where(eq(caixaSessao.dataOperacional, hoje)).limit(1);
+  const sessoesHoje = await tx.select().from(caixaSessao).where(eq(caixaSessao.dataOperacional, hoje));
+  const sessaoHoje = sessoesHoje.find((sessao) => sessao.status === "aberto");
   if (sessaoHoje?.status === "aberto") return sessaoHoje;
   const [anterior] = await tx.select().from(caixaSessao).where(eq(caixaSessao.status, "aberto")).limit(1);
   if (anterior) throw new ErroCaixaFechado(`Feche o caixa anterior (${anterior.dataOperacional}) antes de registrar novas operações.`);
@@ -94,7 +96,8 @@ export async function abrirCaixa(fundoInicialCentavos: number, conexao: Postgres
   if (!Number.isSafeInteger(fundoInicialCentavos) || fundoInicialCentavos < 0) throw new RangeError("Fundo inicial deve ser centavos inteiros não negativos.");
   const hoje = dataOperacional(agora);
   return conexao.transaction(async (tx) => {
-    const [existente] = await tx.select().from(caixaSessao).where(eq(caixaSessao.dataOperacional, hoje)).limit(1);
+    const existentes = await tx.select().from(caixaSessao).where(eq(caixaSessao.dataOperacional, hoje));
+    const existente = existentes.find((sessao) => sessao.status !== "cancelado");
     if (existente) throw new Error(`Já existe caixa para ${hoje}.`);
     const [anterior] = await tx.select().from(caixaSessao).where(eq(caixaSessao.status, "aberto")).limit(1);
     if (anterior) throw new ErroCaixaFechado(`Feche o caixa anterior (${anterior.dataOperacional}) antes de abrir um novo.`);
@@ -128,8 +131,38 @@ export async function fecharCaixa(caixaId: number, conexao: PostgresDb = obterDb
     const valorEsperadoDinheiroCentavos = totais.dinheiroFisicoEsperadoCentavos;
     if (valorRetiradoCentavos > valorEsperadoDinheiroCentavos) throw new RangeError("O valor retirado não pode ser maior que o dinheiro esperado no caixa.");
     const valorContadoCentavos = valorEsperadoDinheiroCentavos - valorRetiradoCentavos;
-    const [fechado] = await tx.update(caixaSessao).set({ status: "fechado", totalDinheiroCentavos: totais.totalDinheiroCentavos, totalPixCentavos: totais.totalPixCentavos, totalCartaoCentavos: totais.totalCartaoCentavos, valorEsperadoDinheiroCentavos, valorContadoCentavos, diferencaCentavos: -valorRetiradoCentavos, observacaoFechamento: null, fechadaAt: agora }).where(and(eq(caixaSessao.id, aberto.id), eq(caixaSessao.status, "aberto"))).returning();
+    const [fechado] = await tx.update(caixaSessao).set({ status: "fechado", totalDinheiroCentavos: totais.totalDinheiroCentavos, totalPixCentavos: totais.totalPixCentavos, totalCartaoCentavos: totais.totalCartaoCentavos, valorEsperadoDinheiroCentavos, valorContadoCentavos, diferencaCentavos: -valorRetiradoCentavos, observacaoFechamento: null, fechadaAt: agora, fechamentoCanceladoAt: null }).where(and(eq(caixaSessao.id, aberto.id), eq(caixaSessao.status, "aberto"))).returning();
     if (!fechado) throw new ErroCaixaFechado();
     return fechado;
+  });
+}
+
+export async function cancelarAberturaCaixa(caixaId: number, conexao: PostgresDb = obterDbPostgres(), agora = new Date()): Promise<CaixaSessao> {
+  if (!Number.isSafeInteger(caixaId) || caixaId <= 0) throw new RangeError("ID do caixa inválido.");
+  return conexao.transaction(async (tx) => {
+    const [sessao] = await tx.select().from(caixaSessao).where(and(eq(caixaSessao.id, caixaId), eq(caixaSessao.status, "aberto"))).limit(1);
+    if (!sessao) throw new ErroCaixaFechado("Esta abertura não está disponível para cancelamento.");
+    const [temConsumo, temRecebimento, temSangria] = await Promise.all([
+      tx.select({ id: consumo.id }).from(consumo).where(eq(consumo.caixaId, caixaId)).limit(1),
+      tx.select({ id: recebimento.id }).from(recebimento).where(eq(recebimento.caixaId, caixaId)).limit(1),
+      tx.select({ id: sangriaCaixa.id }).from(sangriaCaixa).where(eq(sangriaCaixa.caixaId, caixaId)).limit(1),
+    ]);
+    if (temConsumo.length || temRecebimento.length || temSangria.length) throw new Error("Não é possível cancelar a abertura depois de registrar movimentações no caixa.");
+    const [cancelada] = await tx.update(caixaSessao).set({ status: "cancelado", canceladaAt: agora }).where(and(eq(caixaSessao.id, caixaId), eq(caixaSessao.status, "aberto"))).returning();
+    if (!cancelada) throw new ErroCaixaFechado("A abertura foi alterada por outra operação. Atualize a página.");
+    return cancelada;
+  });
+}
+
+export async function cancelarFechamentoCaixa(caixaId: number, conexao: PostgresDb = obterDbPostgres(), agora = new Date()): Promise<CaixaSessao> {
+  if (!Number.isSafeInteger(caixaId) || caixaId <= 0) throw new RangeError("ID do caixa inválido.");
+  return conexao.transaction(async (tx) => {
+    const [sessao] = await tx.select().from(caixaSessao).where(and(eq(caixaSessao.id, caixaId), eq(caixaSessao.status, "fechado"))).limit(1);
+    if (!sessao) throw new Error("Este fechamento não está disponível para cancelamento.");
+    const outroAberto = await tx.select({ id: caixaSessao.id }).from(caixaSessao).where(eq(caixaSessao.status, "aberto")).limit(1);
+    if (outroAberto.length) throw new Error("Não é possível cancelar o fechamento: existe outro caixa aberto.");
+    const [reaberta] = await tx.update(caixaSessao).set({ status: "aberto", fechamentoCanceladoAt: agora }).where(and(eq(caixaSessao.id, caixaId), eq(caixaSessao.status, "fechado"))).returning();
+    if (!reaberta) throw new Error("O fechamento foi alterado por outra operação. Atualize a página.");
+    return reaberta;
   });
 }

@@ -14,6 +14,7 @@ import {
   vendaItem,
   type FormaPagamento,
 } from "@/db/schema.postgres";
+import { inArray } from "drizzle-orm";
 import { dataOperacional } from "@/lib/domain/business-date";
 
 export type OrigemHistorico = "legado" | "novo";
@@ -51,6 +52,7 @@ export type RegistroHistorico = {
   clienteLabel?: string | null;
   saldoRestanteCentavos?: number | null;
   detalhes?: Array<{ label: string; value: string }>;
+  podeCancelar?: boolean;
 };
 
 export type FiltrosHistorico = {
@@ -148,9 +150,44 @@ export function ordenarEFiltrarHistorico(registros: RegistroHistorico[], filtros
 }
 
 export async function listarHistorico(filtros: FiltrosHistorico = {}, conexao: PostgresDb = obterDbPostgres()): Promise<RegistroHistorico[]> {
-  const [vendasLegadas, itensLegados, consumos, itensNovos, rateios, recebimentos, parcelas, comandas, clientes, lancamentos, caixas, sangrias] = await Promise.all([
-    conexao.select().from(venda), conexao.select().from(vendaItem), conexao.select().from(consumo), conexao.select().from(consumoItem), conexao.select().from(rateio), conexao.select().from(recebimento), conexao.select().from(recebimentoParcela), conexao.select().from(comanda), conexao.select().from(cliente), conexao.select().from(comandaLancamento), conexao.select().from(caixaSessao), conexao.select().from(sangriaCaixa),
-  ]);
+  // Começa pelas fontes que realmente geram uma linha no histórico. Em uma base
+  // recém-iniciada, evita consultas de itens, rateios e comandas que não têm
+  // relação alguma para carregar.
+  const vendasLegadas = await conexao.select().from(venda);
+  const consumos = await conexao.select().from(consumo);
+  const recebimentos = await conexao.select().from(recebimento);
+  const caixas = await conexao.select().from(caixaSessao);
+  const sangrias = await conexao.select().from(sangriaCaixa);
+  const vendaIds = vendasLegadas.map((item) => item.id);
+  const consumoIds = consumos.map((item) => item.id);
+  const recebimentoIds = recebimentos.map((item) => item.id);
+  const itensLegados = vendaIds.length
+    ? await conexao.select().from(vendaItem).where(inArray(vendaItem.vendaId, vendaIds))
+    : [];
+  const itensNovos = consumoIds.length
+    ? await conexao.select().from(consumoItem).where(inArray(consumoItem.consumoId, consumoIds))
+    : [];
+  const parcelas = recebimentoIds.length
+    ? await conexao.select().from(recebimentoParcela).where(inArray(recebimentoParcela.recebimentoId, recebimentoIds))
+    : [];
+  const itemIds = itensNovos.map((item) => item.id);
+  const rateios = itemIds.length
+    ? await conexao.select().from(rateio).where(inArray(rateio.consumoItemId, itemIds))
+    : [];
+  const comandaIds = [...new Set([
+    ...recebimentos.flatMap((item) => item.comandaId == null ? [] : [item.comandaId]),
+    ...rateios.flatMap((item) => item.comandaId == null ? [] : [item.comandaId]),
+  ])];
+  const comandas = comandaIds.length
+    ? await conexao.select().from(comanda).where(inArray(comanda.id, comandaIds))
+    : [];
+  const clienteIds = [...new Set(comandas.flatMap((item) => item.clienteId == null ? [] : [item.clienteId]))];
+  const clientes = clienteIds.length
+    ? await conexao.select().from(cliente).where(inArray(cliente.id, clienteIds))
+    : [];
+  const lancamentos = comandaIds.length
+    ? await conexao.select().from(comandaLancamento).where(inArray(comandaLancamento.comandaId, comandaIds))
+    : [];
 
   const itensLegadosPorVenda = new Map<number, typeof itensLegados>();
   for (const item of itensLegados) itensLegadosPorVenda.set(item.vendaId, [...(itensLegadosPorVenda.get(item.vendaId) ?? []), item]);
@@ -264,6 +301,7 @@ export async function listarHistorico(filtros: FiltrosHistorico = {}, conexao: P
       troco: pagamento.trocoCentavos == null ? null : pagamento.trocoCentavos / 100,
       createdAt: iso(pagamento.createdAt),
       itens,
+      consumoId: vendaNova?.id,
       parcelas: partes.map((item) => ({ formaPagamento: item.formaPagamento, tipoCartao: item.tipoCartao, valorCentavos: item.valorCentavos })),
       comandaLabel: conta?.identificador ?? null,
       clienteLabel: pessoa?.nome ?? null,
@@ -338,7 +376,7 @@ export async function listarHistorico(filtros: FiltrosHistorico = {}, conexao: P
       historicoId: `caixa:abertura:${caixa.id}`,
       origem: "novo",
       tipo: "abertura_caixa",
-      statusHistorico: "confirmado",
+      statusHistorico: caixa.status === "cancelado" ? "estornado" : "confirmado",
       id: caixa.id,
       total: caixa.fundoInicialCentavos / 100,
       totalCentavos: caixa.fundoInicialCentavos,
@@ -352,6 +390,7 @@ export async function listarHistorico(filtros: FiltrosHistorico = {}, conexao: P
       createdAt: iso(caixa.abertaAt),
       itens: [],
       detalhes: [{ label: "Data operacional", value: caixa.dataOperacional }, { label: "Fundo inicial", value: String(caixa.fundoInicialCentavos) }],
+      podeCancelar: caixa.status === "aberto",
     });
     if (caixa.fechadaAt) {
       const agrupadas = new Map<string, { formaPagamento: FormaPagamento; tipoCartao: "debito" | "credito" | null; valorCentavos: number }>();
@@ -368,7 +407,7 @@ export async function listarHistorico(filtros: FiltrosHistorico = {}, conexao: P
         historicoId: `caixa:fechamento:${caixa.id}`,
         origem: "novo",
         tipo: "fechamento_caixa",
-        statusHistorico: "confirmado",
+        statusHistorico: caixa.fechamentoCanceladoAt ? "estornado" : "confirmado",
         id: caixa.id,
         total: recebido / 100,
         totalCentavos: recebido,
@@ -389,6 +428,7 @@ export async function listarHistorico(filtros: FiltrosHistorico = {}, conexao: P
             { label: "Fica no caixa", value: String(caixa.valorContadoCentavos) },
           ] : []),
         ],
+        podeCancelar: caixa.status === "fechado",
       });
     }
   }

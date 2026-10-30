@@ -2,11 +2,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { eq, sql } from "drizzle-orm";
 import { createTestDb } from "../../test/create-test-db";
-import { cliente, comanda, comandaLancamento, consumo, consumoItem, consumoItemIngrediente, fichaTecnicaItem, movimentoEstoque, produto, produtoApresentacao, promocao, promocaoProduto, rateio, recebimento, recebimentoParcela, venda, vendaItem } from "../../db/schema.postgres";
+import { caixaSessao, cliente, comanda, comandaLancamento, consumo, consumoItem, consumoItemIngrediente, fichaTecnicaItem, movimentoEstoque, produto, produtoApresentacao, promocao, promocaoProduto, rateio, recebimento, recebimentoParcela, venda, vendaItem } from "../../db/schema.postgres";
 import { abrirCaixa, fecharCaixa, obterTotaisCaixa } from "./cash-register-service";
 import { obterSaldos } from "./inventory-service";
 import { receberComanda } from "./command-service";
-import { finalizarConsumo, adaptarVendaLegada, cotarConsumo, type FinalizarConsumoInput } from "./sales-service";
+import { cancelarConsumo, finalizarConsumo, adaptarVendaLegada, cotarConsumo, type FinalizarConsumoInput } from "./sales-service";
 import { validarCadastroEstoque } from "./catalog-validation";
 
 const agora = new Date("2026-10-02T15:00:00Z");
@@ -24,6 +24,37 @@ async function fixture(tipoEstoque: "sem_controle" | "unidade" | "liquido" | "pr
 async function contar(f: Awaited<ReturnType<typeof createTestDb>>) {
   return Promise.all([consumo, consumoItem, consumoItemIngrediente, cliente, comanda, comandaLancamento, rateio, recebimento, recebimentoParcela, movimentoEstoque].map(async (t) => (await f.db.select().from(t)).length));
 }
+
+test("cancelar venda imediata estorna pagamento e devolve estoque uma única vez", async () => {
+  const f = await fixture();
+  try {
+    const concluida = await finalizarConsumo(f.input, f.db, agora);
+    const cancelada = await cancelarConsumo(concluida.id, f.db, agora);
+    assert.equal(cancelada.status, "estornado");
+    assert.equal((await f.db.select().from(recebimento))[0]?.status, "estornado");
+    assert.equal((await obterSaldos([f.p.id], f.db))[f.p.id].unidadesFechadas, 10);
+    assert.equal((await obterTotaisCaixa(f.caixa, f.db)).totalRecebidoCentavos, 0);
+    const repetida = await cancelarConsumo(concluida.id, f.db, agora);
+    assert.equal(repetida.status, "estornado");
+    assert.equal((await f.db.select().from(movimentoEstoque).where(eq(movimentoEstoque.tipoMovimento, "estorno"))).length, 1);
+  } finally { await f.close(); }
+});
+
+test("cancelar venda de caixa fechado estorna no dia original e recalcula o fechamento", async () => {
+  const f = await fixture();
+  try {
+    const concluida = await finalizarConsumo(f.input, f.db, agora);
+    await fecharCaixa(f.caixa.id, f.db, agora);
+    await cancelarConsumo(concluida.id, f.db, agora);
+    const caixaAjustado = (await f.db.select().from(caixaSessao).where(eq(caixaSessao.id, f.caixa.id)))[0];
+    assert.equal((await f.db.select().from(consumo))[0]?.status, "estornado");
+    assert.equal((await f.db.select().from(recebimento))[0]?.status, "estornado");
+    assert.equal((await obterSaldos([f.p.id], f.db))[f.p.id].unidadesFechadas, 10);
+    assert.equal(caixaAjustado?.status, "fechado");
+    assert.equal(caixaAjustado?.totalPixCentavos, 0);
+    assert.equal(caixaAjustado?.valorEsperadoDinheiroCentavos, 0);
+  } finally { await f.close(); }
+});
 
 test("um consumo físico pode ser metade recebido e metade debitado em nova comanda", async () => {
   const f = await fixture();

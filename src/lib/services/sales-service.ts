@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { and, asc, eq } from "drizzle-orm";
 import { z } from "zod";
 import { obterDbPostgres, type PostgresDb } from "../../db/postgres";
-import { cliente, comanda, comandaLancamento, consumo, consumoItem, consumoItemIngrediente, fichaTecnicaItem, movimentoEstoque, produto, produtoApresentacao, promocao, promocaoProduto, rateio, recebimento, recebimentoParcela, type Consumo, type Produto, type TipoSaldoEstoque } from "../../db/schema.postgres";
+import { caixaSessao, cliente, comanda, comandaLancamento, consumo, consumoItem, consumoItemIngrediente, fichaTecnicaItem, movimentoEstoque, produto, produtoApresentacao, promocao, promocaoProduto, rateio, recebimento, recebimentoParcela, sangriaCaixa, type Consumo, type Produto, type TipoSaldoEstoque } from "../../db/schema.postgres";
 import { converterApresentacao, planejarConsumoEstoque, type ConfirmacaoEstoque, type MovimentoEstoquePlanejado } from "../domain/inventory";
 import { validarRateio } from "../domain/money";
 import { exigirCaixaAberto } from "./cash-register-service";
@@ -344,5 +344,75 @@ export async function finalizarConsumo(input: FinalizarConsumoInput, conexao: Po
       await tx.insert(recebimentoParcela).values(parcelas.map((p) => ({ ...p, recebimentoId: recibo.id })));
     }
     return congelarResultado(registro, await carregarResultado(registro, tx, pedido), tx);
+  });
+}
+
+export async function cancelarConsumo(consumoId: number, conexao: PostgresDb = obterDbPostgres(), agora = new Date()) {
+  if (!Number.isSafeInteger(consumoId) || consumoId <= 0) throw new ErroVenda("VALIDACAO", "Venda inválida.");
+  return conexao.transaction(async (tx) => {
+    const [registro] = await tx.select().from(consumo).where(eq(consumo.id, consumoId)).limit(1);
+    if (!registro) throw new ErroVenda("VENDA_NAO_ENCONTRADA", "Venda não encontrada.", 404);
+    if (registro.status === "estornado") return registro;
+    const [caixaOriginal] = await tx.select().from(caixaSessao).where(eq(caixaSessao.id, registro.caixaId)).limit(1);
+    if (!caixaOriginal || caixaOriginal.status === "cancelado") throw new ErroVenda("CAIXA_INVALIDO", "O caixa original desta venda não está disponível.", 409);
+
+    const rateiosDaVenda = (await tx.select({ parte: rateio }).from(rateio)
+      .innerJoin(consumoItem, eq(consumoItem.id, rateio.consumoItemId))
+      .where(eq(consumoItem.consumoId, consumoId))).map(({ parte }) => parte);
+    const debitosComanda = await tx.select().from(comandaLancamento).where(and(eq(comandaLancamento.origemTipo, "consumo"), eq(comandaLancamento.origemId, consumoId)));
+    const comandasAfetadas = [...new Set(rateiosDaVenda.flatMap((parte) => parte.comandaId == null ? [] : [parte.comandaId]))];
+    for (const comandaId of comandasAfetadas) {
+      const [recebimentoAtivo] = await tx.select({ id: recebimento.id }).from(recebimento).where(and(eq(recebimento.comandaId, comandaId), eq(recebimento.status, "confirmado"))).limit(1);
+      if (recebimentoAtivo) throw new ErroVenda("RECEBIMENTO_COMANDA_ATIVO", "Estorne os recebimentos da comanda antes de cancelar esta venda.", 409);
+    }
+    for (const debito of debitosComanda) {
+      const [estornoExistente] = await tx.select({ id: comandaLancamento.id }).from(comandaLancamento).where(eq(comandaLancamento.estornaLancamentoId, debito.id)).limit(1);
+      if (estornoExistente) throw new ErroVenda("INTEGRIDADE", "Esta venda já possui um estorno de cobrança.", 409);
+      await tx.insert(comandaLancamento).values({ comandaId: debito.comandaId, tipo: "credito", valorCentavos: debito.valorCentavos, descricao: `Estorno: ${debito.descricao}`, origemTipo: "estorno_consumo", origemId: consumoId, estornaLancamentoId: debito.id, createdAt: agora });
+    }
+    for (const comandaId of comandasAfetadas) {
+      const extrato = await obterExtratoComanda(comandaId, tx);
+      await tx.update(comanda).set({ total: extrato.saldoCentavos / 100 }).where(eq(comanda.id, comandaId));
+    }
+
+    const movimentos = await tx.select().from(movimentoEstoque).where(and(eq(movimentoEstoque.origemTipo, "consumo"), eq(movimentoEstoque.origemId, consumoId)));
+    for (const movimento of movimentos) {
+      const [estornoExistente] = await tx.select({ id: movimentoEstoque.id }).from(movimentoEstoque).where(eq(movimentoEstoque.movimentoEstornadoId, movimento.id)).limit(1);
+      if (estornoExistente) throw new ErroVenda("INTEGRIDADE", "Esta venda já possui um estorno de estoque.", 409);
+      await tx.insert(movimentoEstoque).values({
+        produtoId: movimento.produtoId,
+        tipoSaldo: movimento.tipoSaldo,
+        quantidadeBase: -movimento.quantidadeBase,
+        tipoMovimento: "estorno",
+        origemTipo: "consumo_estorno",
+        origemId: consumoId,
+        movimentoEstornadoId: movimento.id,
+        observacao: `Estorno da venda ${consumoId}`,
+        createdAt: agora,
+      });
+    }
+    await tx.update(recebimento).set({ status: "estornado", estornadoAt: agora }).where(and(eq(recebimento.consumoId, consumoId), eq(recebimento.status, "confirmado")));
+    const [estornada] = await tx.update(consumo).set({ status: "estornado", estornadoAt: agora }).where(and(eq(consumo.id, consumoId), eq(consumo.status, "concluido"))).returning();
+    if (!estornada) throw new ErroVenda("CONFLITO", "A venda foi alterada por outra operação. Atualize a página.", 409);
+    if (caixaOriginal.status === "fechado") {
+      const parcelasAtivas = await tx.select({ formaPagamento: recebimentoParcela.formaPagamento, valorCentavos: recebimentoParcela.valorCentavos })
+        .from(recebimentoParcela).innerJoin(recebimento, eq(recebimento.id, recebimentoParcela.recebimentoId))
+        .where(and(eq(recebimento.caixaId, caixaOriginal.id), eq(recebimento.status, "confirmado")));
+      const totalDinheiroCentavos = soma(parcelasAtivas.filter((parcela) => parcela.formaPagamento === "dinheiro").map((parcela) => parcela.valorCentavos));
+      const totalPixCentavos = soma(parcelasAtivas.filter((parcela) => parcela.formaPagamento === "pix").map((parcela) => parcela.valorCentavos));
+      const totalCartaoCentavos = soma(parcelasAtivas.filter((parcela) => parcela.formaPagamento === "cartao").map((parcela) => parcela.valorCentavos));
+      const sangrias = await tx.select({ valorCentavos: sangriaCaixa.valorCentavos }).from(sangriaCaixa).where(eq(sangriaCaixa.caixaId, caixaOriginal.id));
+      const totalSangriasCentavos = soma(sangrias.map((sangria) => sangria.valorCentavos));
+      const valorEsperadoDinheiroCentavos = caixaOriginal.fundoInicialCentavos + totalDinheiroCentavos - totalSangriasCentavos;
+      const valorContadoCentavos = caixaOriginal.valorContadoCentavos;
+      await tx.update(caixaSessao).set({
+        totalDinheiroCentavos,
+        totalPixCentavos,
+        totalCartaoCentavos,
+        valorEsperadoDinheiroCentavos,
+        diferencaCentavos: valorContadoCentavos == null ? null : valorContadoCentavos - valorEsperadoDinheiroCentavos,
+      }).where(eq(caixaSessao.id, caixaOriginal.id));
+    }
+    return estornada;
   });
 }

@@ -75,7 +75,7 @@ export const tiposMovimentoEstoque = ["saldo_inicial", "compra", "venda", "abert
 export type TipoMovimentoEstoque = (typeof tiposMovimentoEstoque)[number];
 export const destinosRateio = ["pagamento_imediato", "comanda"] as const;
 export type DestinoRateio = (typeof destinosRateio)[number];
-export const statusCaixa = ["aberto", "fechado"] as const;
+export const statusCaixa = ["aberto", "fechado", "cancelado"] as const;
 export type StatusCaixa = (typeof statusCaixa)[number];
 export const tiposLancamentoComanda = ["debito", "credito"] as const;
 export type TipoLancamentoComanda = (typeof tiposLancamentoComanda)[number];
@@ -268,7 +268,7 @@ export const movimentoEstoque = pgTable("movimento_estoque", {
 
 export const caixaSessao = pgTable("caixa_sessao", {
   id: serial("id").primaryKey(),
-  dataOperacional: text("data_operacional").notNull().unique(),
+  dataOperacional: text("data_operacional").notNull(),
   status: text("status", { enum: statusCaixa }).notNull().default("aberto"),
   fundoInicialCentavos: bigint("fundo_inicial_centavos", { mode: "number" }).notNull(),
   totalDinheiroCentavos: bigint("total_dinheiro_centavos", { mode: "number" }).notNull().default(0),
@@ -280,7 +280,11 @@ export const caixaSessao = pgTable("caixa_sessao", {
   observacaoFechamento: text("observacao_fechamento"),
   abertaAt: timestamp("aberta_at", { withTimezone: true, mode: "date" }).notNull().defaultNow(),
   fechadaAt: timestamp("fechada_at", { withTimezone: true, mode: "date" }),
-});
+  canceladaAt: timestamp("cancelada_at", { withTimezone: true, mode: "date" }),
+  fechamentoCanceladoAt: timestamp("fechamento_cancelado_at", { withTimezone: true, mode: "date" }),
+}, (table) => ({
+  dataOperacionalAtiva: uniqueIndex("caixa_sessao_data_operacional_ativa_unique").on(table.dataOperacional).where(sql`${table.status} <> 'cancelado'`),
+}));
 
 export const sangriaCaixa = pgTable("sangria_caixa", {
   id: serial("id").primaryKey(),

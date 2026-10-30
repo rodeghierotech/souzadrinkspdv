@@ -3,10 +3,10 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 export type CaixaSessaoAPI = {
-  id: number; dataOperacional: string; status: "aberto" | "fechado"; fundoInicialCentavos: number;
+  id: number; dataOperacional: string; status: "aberto" | "fechado" | "cancelado"; fundoInicialCentavos: number;
   totalDinheiroCentavos: number; totalPixCentavos: number; totalCartaoCentavos: number;
   valorEsperadoDinheiroCentavos: number | null; valorContadoCentavos: number | null; diferencaCentavos: number | null;
-  observacaoFechamento: string | null; abertaAt: string; fechadaAt: string | null;
+  observacaoFechamento: string | null; abertaAt: string; fechadaAt: string | null; canceladaAt: string | null; fechamentoCanceladoAt: string | null;
 };
 export type TotaisCaixaAPI = { totalDinheiroCentavos: number; totalPixCentavos: number; totalCartaoCentavos: number; totalRecebidoCentavos: number; totalVendidoCentavos: number; totalPendenteSessaoCentavos: number; comandasPendentes: number; totalSangriasCentavos: number; dinheiroFisicoEsperadoCentavos: number };
 export type CaixaAtualAPI = { sessao: CaixaSessaoAPI; totais: TotaisCaixaAPI; dataOperacionalHoje: string; caixaAnteriorAberto: boolean } | null;
@@ -40,6 +40,14 @@ export function useAbrirCaixa() {
 export function useFecharCaixa() {
   const qc = useQueryClient();
   return useMutation({ mutationFn: (input: { caixaId: number; valorRetiradoCentavos: number }) => requisitar<CaixaAtualAPI>("/api/caixa/fechar", input), onSettled: () => invalidarCaixaEDashboard(qc) });
+}
+export function useCancelarAberturaCaixa() {
+  const qc = useQueryClient();
+  return useMutation({ mutationFn: (caixaId: number) => requisitar<unknown>(`/api/caixa/${caixaId}/cancelar-abertura`, {}), onSettled: () => invalidarCaixaEDashboard(qc) });
+}
+export function useCancelarFechamentoCaixa() {
+  const qc = useQueryClient();
+  return useMutation({ mutationFn: (caixaId: number) => requisitar<unknown>(`/api/caixa/${caixaId}/cancelar-fechamento`, {}), onSettled: () => invalidarCaixaEDashboard(qc) });
 }
 export function useRegistrarSangria() {
   const qc = useQueryClient();
