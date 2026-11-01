@@ -5,6 +5,7 @@ export type RascunhoItemComanda = {
   comandaId: number;
   produtoId: number;
   apresentacaoId?: number;
+  geloNovo?: boolean;
   quantidade: number;
   confirmacoes?: ConfirmacaoEstoque[];
   idempotencyKey?: string;
@@ -13,7 +14,7 @@ export type TentativaItemComanda = { assinatura: string; idempotencyKey: string;
 export type TentativasItemComanda = Map<string, TentativaItemComanda>;
 
 export function assinaturaItemComanda(rascunho: RascunhoItemComanda) {
-  return JSON.stringify({ comandaId: rascunho.comandaId, produtoId: rascunho.produtoId, apresentacaoId: rascunho.apresentacaoId ?? null, quantidade: rascunho.quantidade });
+  return JSON.stringify({ comandaId: rascunho.comandaId, produtoId: rascunho.produtoId, apresentacaoId: rascunho.apresentacaoId ?? null, geloNovo: rascunho.geloNovo ?? null, quantidade: rascunho.quantidade });
 }
 
 export function limparTentativasItemComanda(tentativas: TentativasItemComanda, agora = Date.now(), ttlMs = 30 * 60_000) {

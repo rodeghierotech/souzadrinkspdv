@@ -11,7 +11,8 @@ async function checkAuth() {
 }
 const receberSchema = z.object({
   idempotencyKey: z.string().trim().min(1).max(200),
-  valorCentavos: z.number().int().positive(),
+  valorCentavos: z.number().int().nonnegative(),
+  descontoCentavos: z.number().int().nonnegative().optional().default(0),
   parcelas: z.array(z.object({ formaPagamento: z.enum(["dinheiro", "cartao", "pix"]), tipoCartao: z.enum(["debito", "credito"]).optional(), valorCentavos: z.number().int().positive() })).min(1),
   valorRecebidoDinheiroCentavos: z.number().int().nonnegative().optional(),
 });

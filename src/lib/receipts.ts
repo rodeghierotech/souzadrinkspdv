@@ -32,7 +32,7 @@ export function receiptFromSale(venda: VendaAPI): ReceiptDocument {
     identifier: kind === "recebimento_comanda" ? (venda.clienteLabel || venda.comandaLabel || `Comanda #${venda.id}`) : `Venda #${venda.id}`,
     issuedAt: venda.createdAt || new Date().toISOString(),
     totalCentavos: Math.round((venda.totalFinal ?? venda.total) * 100),
-    items: venda.itens.map((item) => ({ label: item.nomeProduto, quantity: item.quantidade, unitValueCentavos: Math.round(item.precoUnitario * 100), valueCentavos: Math.round(item.subtotal * 100) })),
+    items: venda.itens.map((item) => ({ label: `${item.nomeProduto}${item.geloNovo === undefined || item.geloNovo === null ? "" : item.geloNovo ? " · Gelo novo" : " · Sem gelo"}`, quantity: item.quantidade, unitValueCentavos: Math.round(item.precoUnitario * 100), valueCentavos: Math.round(item.subtotal * 100) })),
     payments,
     details: [
       ...(venda.descontoValor ? [{ label: "Desconto", value: formatReceiptMoney(Math.round(venda.descontoValor * 100)) }] : []),

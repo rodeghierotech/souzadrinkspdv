@@ -1,4 +1,4 @@
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { obterDbPostgres, type PostgresDb, type PostgresTransaction } from "../../db/postgres";
 import { movimentoEstoque, produto, produtoApresentacao, type TipoMovimentoEstoque, type TipoSaldoEstoque } from "../../db/schema.postgres";
 import { converterApresentacao, type PlanoEstoque } from "../domain/inventory";
@@ -44,12 +44,18 @@ export async function obterSaldos(produtoIds: number[], tx: Conexao = obterDbPos
   const ids = [...new Set(produtoIds)];
   const saldos: Record<number, SaldoEstoque> = Object.fromEntries(ids.map((id) => [id, { unidadesFechadas: 0, volumeAbertoMl: 0 }]));
   if (!ids.length) return saldos;
-  const movimentos = await conexao(tx).select({ produtoId: movimentoEstoque.produtoId, tipoSaldo: movimentoEstoque.tipoSaldo, quantidadeBase: movimentoEstoque.quantidadeBase })
-    .from(movimentoEstoque).where(inArray(movimentoEstoque.produtoId, ids));
+  const movimentos = await conexao(tx).select({
+    produtoId: movimentoEstoque.produtoId,
+    tipoSaldo: movimentoEstoque.tipoSaldo,
+    quantidadeBase: sql<string>`sum(${movimentoEstoque.quantidadeBase})`,
+  }).from(movimentoEstoque).where(inArray(movimentoEstoque.produtoId, ids))
+    .groupBy(movimentoEstoque.produtoId, movimentoEstoque.tipoSaldo);
   for (const item of movimentos) {
     const saldo = saldos[item.produtoId];
     const chave = item.tipoSaldo === "unidades_fechadas" ? "unidadesFechadas" : "volumeAbertoMl";
-    const total = saldo[chave] + item.quantidadeBase;
+    const quantidadeBase = Number(item.quantidadeBase);
+    if (!Number.isSafeInteger(quantidadeBase)) throw new RangeError("Saldo agregado excede o limite de inteiro seguro.");
+    const total = saldo[chave] + quantidadeBase;
     if (!Number.isSafeInteger(total)) throw new RangeError("Saldo excede o limite de inteiro seguro.");
     saldo[chave] = total;
   }

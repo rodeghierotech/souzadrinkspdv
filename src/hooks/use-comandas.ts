@@ -26,7 +26,7 @@ export function chavesInvalidacaoComanda(comandaId: number, efeito: EfeitoMutaca
   const chaves: (readonly unknown[])[] = [comandaKeys.all, comandaKeys.detail(comandaId), ["dashboard"] as const];
   if (efeito === "cliente") chaves.push(["clientes"] as const);
   if (efeito === "consumo") chaves.push(["estoque", "saldos"] as const, ["estoque", "movimentos"] as const, ["produtos"] as const, ["vendas"] as const, ["financeiro", "resumo"] as const);
-  if (efeito === "financeiro") chaves.push(["caixa", "atual"] as const, ["financeiro", "resumo"] as const);
+  if (efeito === "financeiro") chaves.push(["caixa", "atual"] as const, ["financeiro", "resumo"] as const, ["vendas"] as const);
   return chaves;
 }
 
@@ -158,6 +158,7 @@ export function useAddItem() {
       produtoId,
       quantidade = 1,
       apresentacaoId,
+      geloNovo,
       idempotencyKey,
       confirmacoes,
     }: {
@@ -165,14 +166,15 @@ export function useAddItem() {
       produtoId: number;
       quantidade?: number;
       apresentacaoId?: number;
+      geloNovo?: boolean;
       idempotencyKey?: string;
       confirmacoes?: ConfirmacaoEstoque[];
     }) => {
-      const tentativa = prepararTentativaItemComanda({ comandaId, produtoId, apresentacaoId, quantidade, confirmacoes, idempotencyKey }, tentativasRef.current);
+      const tentativa = prepararTentativaItemComanda({ comandaId, produtoId, apresentacaoId, geloNovo, quantidade, confirmacoes, idempotencyKey }, tentativasRef.current);
       const res = await fetch(`${API}/${comandaId}/items`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ produtoId, apresentacaoId, quantidade, idempotencyKey: tentativa.idempotencyKey, confirmacoes }),
+        body: JSON.stringify({ produtoId, apresentacaoId, geloNovo, quantidade, idempotencyKey: tentativa.idempotencyKey, confirmacoes }),
       });
       const json = await lerJsonHttp(res);
       if (!res.ok) throw new ErroItemComandaApi({ ...json, error: mensagemErroHttp(json, "Não foi possível adicionar o item à comanda.") }, res.status);
@@ -186,7 +188,7 @@ export function useAddItem() {
 export function useReceberComanda() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async ({ comandaId, ...data }: { comandaId: number; idempotencyKey: string; valorCentavos: number; parcelas: { formaPagamento: FormaPagamento; tipoCartao?: TipoCartao; valorCentavos: number }[]; valorRecebidoDinheiroCentavos?: number }) => {
+    mutationFn: async ({ comandaId, ...data }: { comandaId: number; idempotencyKey: string; valorCentavos: number; descontoCentavos?: number; parcelas: { formaPagamento: FormaPagamento; tipoCartao?: TipoCartao; valorCentavos: number }[]; valorRecebidoDinheiroCentavos?: number }) => {
       const res = await fetch(`${API}/${comandaId}/recebimentos`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) });
       const json = await lerJsonHttp(res);
       if (!res.ok) throw new Error(mensagemErroHttp(json, "Não foi possível registrar o recebimento."));

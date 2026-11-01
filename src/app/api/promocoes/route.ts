@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { obterDbPostgres } from "@/db/postgres";
 import { promocao, promocaoProduto, produto } from "@/db/schema.postgres";
-import { eq, and } from "drizzle-orm";
+import { eq, and, inArray } from "drizzle-orm";
 import { z } from "zod";
 import { auth } from "@/lib/auth";
 import { headers } from "next/headers";
@@ -35,27 +35,27 @@ export async function GET(request: NextRequest) {
 
     const promocoes = await db.select().from(promocao).orderBy(promocao.createdAt);
 
-    // Buscar produtos de cada promoção
-    const resultado = await Promise.all(
-      promocoes.map(async (p) => {
-        const vinculados = await db
-          .select({ produtoId: promocaoProduto.produtoId })
-          .from(promocaoProduto)
-          .where(eq(promocaoProduto.promocaoId, p.id));
-
-        const produtoIds = vinculados.map((v) => v.produtoId);
-
-        // Buscar dados dos produtos
-        const produtosVinculados = await Promise.all(
-          produtoIds.map(async (pid) => {
-            const [prod] = await db.select().from(produto).where(eq(produto.id, pid)).limit(1);
-            return prod ?? null;
-          })
-        ).then((ps) => ps.filter(Boolean));
-
-        return { ...p, produtoIds, produtos: produtosVinculados };
-      })
-    );
+    // Faz três consultas previsíveis, independentemente do número de
+    // promoções. Não usar Promise.all aqui: este projeto usa um cliente do
+    // pooler por instância (max: 1), e o padrão anterior criava uma fila grande
+    // de consultas concorrentes.
+    const promocaoIds = promocoes.map((item) => item.id);
+    const vinculados = promocaoIds.length
+      ? await db.select().from(promocaoProduto).where(inArray(promocaoProduto.promocaoId, promocaoIds))
+      : [];
+    const produtoIds = [...new Set(vinculados.map((item) => item.produtoId))];
+    const produtos = produtoIds.length
+      ? await db.select().from(produto).where(inArray(produto.id, produtoIds))
+      : [];
+    const produtosPorId = new Map(produtos.map((item) => [item.id, item]));
+    const produtoIdsPorPromocao = new Map<number, number[]>();
+    for (const vinculo of vinculados) {
+      produtoIdsPorPromocao.set(vinculo.promocaoId, [...(produtoIdsPorPromocao.get(vinculo.promocaoId) ?? []), vinculo.produtoId]);
+    }
+    const resultado = promocoes.map((item) => {
+      const ids = produtoIdsPorPromocao.get(item.id) ?? [];
+      return { ...item, produtoIds: ids, produtos: ids.flatMap((id) => produtosPorId.get(id) ?? []) };
+    });
 
     // Filtrar apenas as válidas agora, se solicitado
     if (apenasAtivas) {

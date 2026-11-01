@@ -6,6 +6,7 @@ import { useAddItem } from "@/hooks/use-comandas";
 import { ErroItemComandaApi } from "@/lib/command-item-request";
 import type { ConfirmacaoEstoque } from "@/lib/domain/inventory";
 import { StockConfirmationModal } from "./stock-confirmation-modal";
+import { IceChoiceDialog } from "./ice-choice-dialog";
 import { useBarcodeScanner } from "@/hooks/use-barcode";
 import { toast } from "sonner";
 import { Input } from "@/components/ui/input";
@@ -41,6 +42,8 @@ export function ProductSelector({ comandaId, mutationsEnabled = true }: ProductS
   const [confirmacoes, setConfirmacoes] = useState<ConfirmacaoEstoque[]>([]);
   const [pendente, setPendente] = useState<ProdutoAPI | null>(null);
   const [apresentacaoPendente, setApresentacaoPendente] = useState<number | undefined>();
+  const [geloNovoPendente, setGeloNovoPendente] = useState<boolean | undefined>();
+  const [copaoPendente, setCopaoPendente] = useState<{ produto: ProdutoAPI; apresentacaoId?: number } | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
 
   const { data: produtos = [], isLoading, isError, refetch } = useProdutos({
@@ -51,7 +54,7 @@ export function ProductSelector({ comandaId, mutationsEnabled = true }: ProductS
   const addItemMutation = useAddItem();
 
   const handleAddProduct = useCallback(
-    async (produto: ProdutoAPI, apresentacaoId?: number) => {
+    async (produto: ProdutoAPI, apresentacaoId?: number, geloNovo?: boolean) => {
       if (!mutationsEnabled) { toast.error("Abra o caixa antes de adicionar consumos."); return; }
       if (!comandaId) {
         toast.error("Selecione ou crie uma comanda primeiro", { id: "no-comanda" });
@@ -65,6 +68,7 @@ export function ProductSelector({ comandaId, mutationsEnabled = true }: ProductS
           comandaId,
           produtoId: produto.id,
           apresentacaoId,
+          geloNovo,
           quantidade: 1,
         });
 
@@ -77,7 +81,7 @@ export function ProductSelector({ comandaId, mutationsEnabled = true }: ProductS
           position: "bottom-center",
         });
       } catch (err) {
-        if (err instanceof ErroItemComandaApi && err.status === 409 && err.confirmacoes?.length) { setPendente(produto); setApresentacaoPendente(apresentacaoId); setConfirmacoes(err.confirmacoes); return; }
+        if (err instanceof ErroItemComandaApi && err.status === 409 && err.confirmacoes?.length) { setPendente(produto); setApresentacaoPendente(apresentacaoId); setGeloNovoPendente(geloNovo); setConfirmacoes(err.confirmacoes); return; }
         toast.error(err instanceof Error ? err.message : "Erro ao adicionar");
       } finally {
         setAdding(null);
@@ -85,6 +89,11 @@ export function ProductSelector({ comandaId, mutationsEnabled = true }: ProductS
     },
     [comandaId, mutationsEnabled, adding, addItemMutation]
   );
+
+  const iniciarAdicao = useCallback((produto: ProdutoAPI, apresentacaoId?: number) => {
+    if (produto.categoria === "copao") { setCopaoPendente({ produto, apresentacaoId }); return; }
+    void handleAddProduct(produto, apresentacaoId);
+  }, [handleAddProduct]);
 
   // USB/Bluetooth barcode scanner
   useBarcodeScanner({
@@ -98,7 +107,7 @@ export function ProductSelector({ comandaId, mutationsEnabled = true }: ProductS
         const res = await fetch(`/api/produtos?barcode=${encodeURIComponent(barcode)}`);
         const json = await res.json();
         if (json.data) {
-          await handleAddProduct(json.data);
+          iniciarAdicao(json.data);
         } else {
           setScannedBarcode(barcode);
           setShowCadastroRapido(true);
@@ -114,8 +123,8 @@ export function ProductSelector({ comandaId, mutationsEnabled = true }: ProductS
   const confirmar = async (aceitas: ConfirmacaoEstoque[]) => {
     if (!mutationsEnabled || !comandaId || !pendente) return;
     try {
-      await addItemMutation.mutateAsync({ comandaId, produtoId: pendente.id, apresentacaoId: apresentacaoPendente, quantidade: 1, confirmacoes: aceitas });
-      toast.success(`+1 ${pendente.nome}`); setConfirmacoes([]); setPendente(null); setApresentacaoPendente(undefined);
+      await addItemMutation.mutateAsync({ comandaId, produtoId: pendente.id, apresentacaoId: apresentacaoPendente, geloNovo: geloNovoPendente, quantidade: 1, confirmacoes: aceitas });
+      toast.success(`+1 ${pendente.nome}`); setConfirmacoes([]); setPendente(null); setApresentacaoPendente(undefined); setGeloNovoPendente(undefined);
     } catch (err) {
       if (err instanceof ErroItemComandaApi && err.status === 409 && err.confirmacoes?.length) { setConfirmacoes(err.confirmacoes); return; }
       toast.error(err instanceof Error ? err.message : "Erro ao confirmar estoque");
@@ -248,7 +257,7 @@ export function ProductSelector({ comandaId, mutationsEnabled = true }: ProductS
                     </div>
 
                     {/* Name */}
-                    <button disabled={disabled} className="w-full text-left" onClick={() => handleAddProduct(produto)}><p className="text-text-primary text-xs font-semibold leading-tight line-clamp-2 mb-2 min-h-[2.5em]">
+                    <button disabled={disabled} className="w-full text-left" onClick={() => iniciarAdicao(produto)}><p className="text-text-primary text-xs font-semibold leading-tight line-clamp-2 mb-2 min-h-[2.5em]">
                       {produto.nome}
                     </p>
 
@@ -256,7 +265,7 @@ export function ProductSelector({ comandaId, mutationsEnabled = true }: ProductS
                     <p className="text-gold font-bold font-mono text-base leading-none">
                       {formatCurrency(produto.preco)}
                     </p></button>
-                    {(produto.apresentacoes ?? []).filter((a) => a.ativo).length > 0 && <div className="flex flex-wrap gap-1 mt-2">{produto.apresentacoes!.filter((a) => a.ativo).map((a) => <button key={a.id} disabled={disabled} onClick={() => handleAddProduct(produto, a.id)} className="rounded border border-gold/20 px-1.5 py-1 text-[10px] text-gold transition-colors hover:border-gold hover:bg-gold hover:text-background disabled:opacity-40">{rotuloPrecoApresentacao(a.nome, a.precoCentavos, produto.preco)}</button>)}</div>}
+                    {(produto.apresentacoes ?? []).filter((a) => a.ativo).length > 0 && <div className="flex flex-wrap gap-1 mt-2">{produto.apresentacoes!.filter((a) => a.ativo).map((a) => <button key={a.id} disabled={disabled} onClick={() => iniciarAdicao(produto, a.id)} className="rounded border border-gold/20 px-1.5 py-1 text-[10px] text-gold transition-colors hover:border-gold hover:bg-gold hover:text-background disabled:opacity-40">{rotuloPrecoApresentacao(a.nome, a.precoCentavos, produto.preco)}</button>)}</div>}
                   </div>
                 </div>
               );
@@ -275,10 +284,11 @@ export function ProductSelector({ comandaId, mutationsEnabled = true }: ProductS
         defaultBarcode={scannedBarcode || undefined}
         onSuccess={async (produto) => {
           // Type assertion: ProdutoForm returns the API type after creation
-          await handleAddProduct(produto as unknown as ProdutoAPI);
+          iniciarAdicao(produto as unknown as ProdutoAPI);
         }}
       />
-      <StockConfirmationModal open={confirmacoes.length > 0} confirmacoes={confirmacoes} nomes={pendente ? { [pendente.id]: pendente.nome } : {}} onDismiss={() => { setConfirmacoes([]); setPendente(null); setApresentacaoPendente(undefined); }} onConfirm={confirmar} pending={addItemMutation.isPending} disabled={!mutationsEnabled} />
+      <IceChoiceDialog open={copaoPendente !== null} produtoNome={copaoPendente?.produto.nome ?? null} onClose={() => setCopaoPendente(null)} onChoose={(geloNovo) => { if (!copaoPendente) return; void handleAddProduct(copaoPendente.produto, copaoPendente.apresentacaoId, geloNovo); setCopaoPendente(null); }} />
+      <StockConfirmationModal open={confirmacoes.length > 0} confirmacoes={confirmacoes} nomes={pendente ? { [pendente.id]: pendente.nome } : {}} onDismiss={() => { setConfirmacoes([]); setPendente(null); setApresentacaoPendente(undefined); setGeloNovoPendente(undefined); }} onConfirm={confirmar} pending={addItemMutation.isPending} disabled={!mutationsEnabled} />
     </div>
   );
 }

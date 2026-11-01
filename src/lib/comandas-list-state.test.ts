@@ -13,8 +13,9 @@ test("busca comandas abertas por nome, telefone ou identificador", () => {
   assert.deepEqual(filtrarComandasAbertas(comandas, "mesa"), [comandas[1]]);
 });
 
-test("consulta aberta não aplica limite, sem mudar limites de outros status", () => {
-  assert.equal(limiteConsultaComandas("aberta", "50"), undefined);
+test("consulta aberta tem limite seguro, sem mudar limites de outros status", () => {
+  assert.equal(limiteConsultaComandas("aberta", null), 100);
+  assert.equal(limiteConsultaComandas("aberta", "50"), 50);
   assert.equal(limiteConsultaComandas("todos", "50"), 50);
   assert.equal(limiteConsultaComandas("fechada", null), 100);
 });

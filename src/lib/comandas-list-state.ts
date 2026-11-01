@@ -16,6 +16,6 @@ export function filtrarComandasAbertas<T extends ComandaPesquisavel>(comandas: r
 }
 
 export function limiteConsultaComandas(status: string, limiteSolicitado: string | null) {
-  if (status === "aberta") return undefined;
+  if (status === "aberta") return Math.min(Number(limiteSolicitado || "100"), 200);
   return Math.min(Number(limiteSolicitado || "100"), 200);
 }

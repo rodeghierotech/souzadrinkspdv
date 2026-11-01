@@ -19,13 +19,15 @@ async function registrarRecebimento(f: Fixture, caixaId: number, data: Date, par
   for (const parcela of parcelas) await f.db.insert(recebimentoParcela).values({ recebimentoId: registro.id, ...parcela });
 }
 
-test("impede segundo caixa na mesma data, inclusive após fechamento", async () => {
+test("permite abrir outro caixa após fechar o anterior na mesma data", async () => {
   const f = await createTestDb();
   try {
     const aberto = await abrirCaixa(1000, f.db, dia);
     await fecharCaixa(aberto.id, f.db, dia);
-    await assert.rejects(abrirCaixa(0, f.db, dia), /já existe/i);
-    assert.equal((await f.db.select().from(caixaSessao)).length, 1);
+    const reaberto = await abrirCaixa(0, f.db, dia);
+    assert.notEqual(reaberto.id, aberto.id);
+    assert.equal(reaberto.status, "aberto");
+    assert.equal((await f.db.select().from(caixaSessao)).length, 2);
   } finally { await f.close(); }
 });
 
@@ -66,12 +68,12 @@ test("cancelar fechamento reabre a sessão e recusa quando há caixa posterior a
   } finally { await f.close(); }
 });
 
-test("caixa anterior aberto bloqueia nova abertura e transação de venda no dia seguinte", async () => {
+test("caixa aberto continua aceitando operações depois da meia-noite e bloqueia nova abertura", async () => {
   const f = await createTestDb();
   try {
-    await abrirCaixa(1000, f.db, dia);
+    const aberto = await abrirCaixa(1000, f.db, dia);
     await assert.rejects(abrirCaixa(0, f.db, diaSeguinte), /feche o caixa anterior/i);
-    await assert.rejects(f.db.transaction((tx) => exigirCaixaAberto(tx, diaSeguinte)), /feche o caixa anterior/i);
+    assert.equal((await f.db.transaction((tx) => exigirCaixaAberto(tx, diaSeguinte))).id, aberto.id);
     assert.equal((await f.db.select().from(caixaSessao)).length, 1);
   } finally { await f.close(); }
 });

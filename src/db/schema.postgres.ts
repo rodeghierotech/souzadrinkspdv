@@ -283,7 +283,7 @@ export const caixaSessao = pgTable("caixa_sessao", {
   canceladaAt: timestamp("cancelada_at", { withTimezone: true, mode: "date" }),
   fechamentoCanceladoAt: timestamp("fechamento_cancelado_at", { withTimezone: true, mode: "date" }),
 }, (table) => ({
-  dataOperacionalAtiva: uniqueIndex("caixa_sessao_data_operacional_ativa_unique").on(table.dataOperacional).where(sql`${table.status} <> 'cancelado'`),
+  dataOperacionalAberta: uniqueIndex("caixa_sessao_data_operacional_ativa_unique").on(table.dataOperacional).where(sql`${table.status} = 'aberto'`),
 }));
 
 export const sangriaCaixa = pgTable("sangria_caixa", {
@@ -322,6 +322,7 @@ export const consumoItem = pgTable("consumo_item", {
   quantidade: integer("quantidade").notNull(),
   precoUnitarioCentavos: bigint("preco_unitario_centavos", { mode: "number" }).notNull(),
   subtotalCentavos: bigint("subtotal_centavos", { mode: "number" }).notNull(),
+  geloNovo: boolean("gelo_novo"),
   createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull().defaultNow(),
 }, (table) => ({
   idx_consumo: index("idx_consumo_item_consumo").on(table.consumoId),

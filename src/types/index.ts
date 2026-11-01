@@ -85,6 +85,7 @@ export interface ComandaItemAPI {
   quantidade: number;
   precoUnitario: number;
   subtotal: number;
+  geloNovo?: boolean | null;
   createdAt: DateISO;
   produto: ProdutoAPI;
   origem?: "legado" | "consumo";

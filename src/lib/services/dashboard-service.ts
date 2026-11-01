@@ -118,7 +118,11 @@ function preencherSerie(
 
 export async function obterDashboardV1(input: DashboardPeriodInput = {}, conexao: PostgresDb = obterDbPostgres(), agora = new Date()): Promise<DashboardV1> {
   const periodo = parseDashboardPeriod(input, agora);
-  const [atual, anterior] = await Promise.all([resumoFinanceiro(periodo.current.inicio, periodo.current.fim, conexao), resumoFinanceiro(periodo.previous.inicio, periodo.previous.fim, conexao)]);
+  // O cliente PostgreSQL desta aplicação trabalha com uma conexão por
+  // instância. Rodar as duas leituras em paralelo acumula trabalho na mesma
+  // fila; em sequência mantém o carregamento previsível.
+  const atual = await resumoFinanceiro(periodo.current.inicio, periodo.current.fim, conexao);
+  const anterior = await resumoFinanceiro(periodo.previous.inicio, periodo.previous.fim, conexao);
 
   const recebimentosAtuais = await conexao.select().from(recebimento).where(and(eq(recebimento.status, "confirmado"), gte(recebimento.createdAt, periodo.current.inicio), lt(recebimento.createdAt, periodo.current.fim)));
   const idsRecebimento = recebimentosAtuais.map((item) => item.id);

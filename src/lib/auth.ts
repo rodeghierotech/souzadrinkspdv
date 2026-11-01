@@ -28,7 +28,10 @@ export const auth = betterAuth({
     updateAge: 60 * 60 * 24,        // renovar sessão a cada 24h
     cookieCache: {
       enabled: true,
-      maxAge: 5 * 60,               // cache de 5 minutos (reduz leituras no banco)
+      // As telas do PDV carregam várias rotas autenticadas de uma vez. Um cache
+      // curto fazia todas consultarem a tabela session simultaneamente quando
+      // expirava, esgotando o pooler e levando a statement_timeout.
+      maxAge: 60 * 60,
     },
   },
 

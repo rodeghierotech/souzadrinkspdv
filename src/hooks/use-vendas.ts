@@ -10,6 +10,7 @@ const API = "/api/vendas";
 export interface VendaItemPayload {
   produtoId: number;
   quantidade: number;
+  geloNovo?: boolean;
 }
 
 export interface VendaPayload {
@@ -31,7 +32,7 @@ export type RateioVendaPayload =
 
 export interface VendaIntegradaPayload {
   idempotencyKey: string;
-  itens: { produtoId: number; apresentacaoId?: number | null; quantidade: number; rateios: RateioVendaPayload[] }[];
+  itens: { produtoId: number; apresentacaoId?: number | null; quantidade: number; geloNovo?: boolean; rateios: RateioVendaPayload[] }[];
   descontoCentavos?: number;
   descontoPercentual?: number;
   parcelas: { formaPagamento: FormaPagamento; tipoCartao?: TipoCartao; valorCentavos: number }[];
@@ -41,7 +42,7 @@ export interface VendaIntegradaPayload {
   cotacaoFingerprint: string;
 }
 
-export interface CotacaoVendaAPI { fingerprint: string; totalBrutoCentavos: number; descontoCentavos: number; totalFinalCentavos: number; itens: { produtoId: number; apresentacaoId: number | null; nomeProduto: string; apresentacaoNome: string | null; quantidade: number; precoUnitarioCentavos: number; subtotalCentavos: number }[] }
+export interface CotacaoVendaAPI { fingerprint: string; totalBrutoCentavos: number; descontoCentavos: number; totalFinalCentavos: number; itens: { produtoId: number; apresentacaoId: number | null; nomeProduto: string; apresentacaoNome: string | null; quantidade: number; geloNovo: boolean | null; precoUnitarioCentavos: number; subtotalCentavos: number }[] }
 
 export class ErroVendaApi extends Error {
   readonly code?: string; readonly confirmacoes?: ConfirmacaoEstoque[]; readonly idempotencyKey?: string; readonly cotacao?: CotacaoVendaAPI; readonly status: number;
@@ -58,6 +59,7 @@ export interface VendaItemAPI {
   quantidade: number;
   precoUnitario: number;
   subtotal: number;
+  geloNovo?: boolean | null;
 }
 
 export interface VendaAPI {
@@ -84,6 +86,7 @@ export interface VendaAPI {
   formaPagamentoLabel?: string;
   totalCentavos?: number;
   comandaLabel?: string | null;
+  comandaId?: number;
   clienteLabel?: string | null;
   saldoRestanteCentavos?: number | null;
   detalhes?: { label: string; value: string }[];
@@ -96,6 +99,7 @@ export interface CartItem {
   apresentacaoId?: number | null;
   apresentacaoNome?: string | null;
   nome: string;
+  geloNovo?: boolean;
   /** Preço original sem promoção */
   preco: number;
   quantidade: number;
@@ -218,7 +222,7 @@ export function useCancelarVenda() {
   });
 }
 
-export async function cotarVenda(payload: { itens: { produtoId: number; apresentacaoId?: number | null; quantidade: number }[]; descontoCentavos?: number; descontoPercentual?: number }): Promise<CotacaoVendaAPI> {
+export async function cotarVenda(payload: { itens: { produtoId: number; apresentacaoId?: number | null; quantidade: number; geloNovo?: boolean }[]; descontoCentavos?: number; descontoPercentual?: number }): Promise<CotacaoVendaAPI> {
   const res = await fetch("/api/vendas/cotacao", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
   const json = await lerJsonHttp(res);
   if (!res.ok) throw new Error(mensagemErroHttp(json, "Não foi possível calcular a cotação da venda."));

@@ -60,11 +60,9 @@ export async function obterResumoMensal(anoMes: string, conexao: PostgresDb = ob
   const receitas = await conexao.select({ valorCentavos: recebimento.totalCentavos })
     .from(recebimento).innerJoin(caixaSessao, eq(caixaSessao.id, recebimento.caixaId))
     .where(and(eq(recebimento.status, "confirmado"), gte(caixaSessao.dataOperacional, inicio), lt(caixaSessao.dataOperacional, fim)));
-  const [gastos, compras, lancamentos] = await Promise.all([
-    listarDespesas(anoMes, conexao),
-    conexao.select().from(compraEstoque).where(and(gte(compraEstoque.data, inicio), lt(compraEstoque.data, fim))),
-    conexao.select({ comandaId: comandaLancamento.comandaId, tipo: comandaLancamento.tipo, valorCentavos: comandaLancamento.valorCentavos }).from(comandaLancamento),
-  ]);
+  const gastos = await listarDespesas(anoMes, conexao);
+  const compras = await conexao.select().from(compraEstoque).where(and(gte(compraEstoque.data, inicio), lt(compraEstoque.data, fim)));
+  const lancamentos = await conexao.select({ comandaId: comandaLancamento.comandaId, tipo: comandaLancamento.tipo, valorCentavos: comandaLancamento.valorCentavos }).from(comandaLancamento);
   const totalRecebidoCentavos = receitas.reduce((total, linha) => somar(total, linha.valorCentavos), 0);
   const despesasCentavos = gastos.reduce((total, linha) => somar(total, linha.valorCentavos), 0);
   const comprasCentavos = compras.reduce((total, linha) => somar(total, linha.custoTotalCentavos), 0);

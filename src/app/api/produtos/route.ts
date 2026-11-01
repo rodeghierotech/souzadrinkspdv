@@ -78,7 +78,11 @@ export async function GET(request: NextRequest) {
       .orderBy(desc(produto.createdAt));
 
     const apresentacoes = produtos.length ? await banco.select().from(produtoApresentacao).where(inArray(produtoApresentacao.produtoId, produtos.map((p) => p.id))) : [];
-    return NextResponse.json({ data: produtos.map((p) => ({ ...p, apresentacoes: apresentacoes.filter((a) => a.produtoId === p.id) })) });
+    const apresentacoesPorProduto = new Map<number, typeof apresentacoes>();
+    for (const apresentacao of apresentacoes) {
+      apresentacoesPorProduto.set(apresentacao.produtoId, [...(apresentacoesPorProduto.get(apresentacao.produtoId) ?? []), apresentacao]);
+    }
+    return NextResponse.json({ data: produtos.map((p) => ({ ...p, apresentacoes: apresentacoesPorProduto.get(p.id) ?? [] })) });
   } catch (error) {
     if (error instanceof Error && error.message === "Unauthorized") {
       return NextResponse.json({ error: "Não autorizado" }, { status: 401 });

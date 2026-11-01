@@ -40,9 +40,10 @@ interface ComandaDetailProps {
   onCancelada?: () => void;
   onFechada?: () => void;
   mutationsEnabled?: boolean;
+  receiptReversalEnabled?: boolean;
 }
 
-export function ComandaDetail({ comanda, onClose, onBackToManagement, onCancelada, onFechada, mutationsEnabled = false }: ComandaDetailProps) {
+export function ComandaDetail({ comanda, onClose, onBackToManagement, onCancelada, onFechada, mutationsEnabled = false, receiptReversalEnabled = false }: ComandaDetailProps) {
   const removeItemMutation = useRemoveItem();
   const addItemMutation = useAddItem();
   const updateComanda = useUpdateComanda();
@@ -50,9 +51,10 @@ export function ComandaDetail({ comanda, onClose, onBackToManagement, onCancelad
   const estornarMutation = useEstornarRecebimento();
   const [showReceber, setShowReceber] = useState(false);
   const [valorReceber, setValorReceber] = useState("");
+  const [desconto, setDesconto] = useState("");
   const [parcelas, setParcelas] = useState<ParcelaCheckout[]>([]);
   const [entregue, setEntregue] = useState("");
-  const tentativaReceber = useRef<TentativaVenda<{ valorCentavos: number; parcelas: ParcelaCheckout[]; valorRecebidoDinheiroCentavos?: number }> | null>(null);
+  const tentativaReceber = useRef<TentativaVenda<{ valorCentavos: number; descontoCentavos: number; parcelas: ParcelaCheckout[]; valorRecebidoDinheiroCentavos?: number }> | null>(null);
   const [incrementoPendente, setIncrementoPendente] = useState<ComandaItemAPI | null>(null);
   const [confirmacoesIncremento, setConfirmacoesIncremento] = useState<ConfirmacaoEstoque[]>([]);
   const [receipt, setReceipt] = useState<ReceiptDocument | null>(null);
@@ -135,8 +137,8 @@ export function ComandaDetail({ comanda, onClose, onBackToManagement, onCancelad
       toast.success("Comanda cancelada");
       if (onCancelada) onCancelada();
       else onClose?.();
-    } catch {
-      toast.error("Erro ao cancelar");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Erro ao cancelar");
     }
   };
 
@@ -144,6 +146,7 @@ export function ComandaDetail({ comanda, onClose, onBackToManagement, onCancelad
     if (!mutationsEnabled) return;
     const texto = (saldoCentavos / 100).toFixed(2).replace(".", ",");
     setValorReceber(texto);
+    setDesconto("");
     setParcelas([{ formaPagamento: "dinheiro", valorCentavos: saldoCentavos }]);
     setEntregue(texto);
     setShowReceber(true);
@@ -153,10 +156,13 @@ export function ComandaDetail({ comanda, onClose, onBackToManagement, onCancelad
     if (!mutationsEnabled) return;
     try {
       const valorCentavos = lerCentavos(valorReceber);
-      if (valorCentavos > saldoCentavos) throw new Error("O recebimento não pode superar o saldo.");
+      const descontoCentavos = desconto.trim() ? lerCentavos(desconto) : 0;
+      if (valorCentavos + descontoCentavos > saldoCentavos) throw new Error("Recebimento e desconto não podem superar o saldo.");
+      if (valorCentavos + descontoCentavos === 0) throw new Error("Informe um recebimento ou desconto.");
       const dinheiro = parcelas.some((parcela) => parcela.formaPagamento === "dinheiro") ? lerCentavos(entregue) : undefined;
-      validarParcelas(valorCentavos, parcelas, dinheiro);
-      const tentativa = prepararTentativaVenda({ valorCentavos, parcelas, ...(dinheiro !== undefined ? { valorRecebidoDinheiroCentavos: dinheiro } : {}) }, tentativaReceber.current);
+      if (valorCentavos > 0) validarParcelas(valorCentavos, parcelas, dinheiro);
+      else if (parcelas.length) throw new Error("Remova as parcelas quando o valor recebido for zero.");
+      const tentativa = prepararTentativaVenda({ valorCentavos, descontoCentavos, parcelas, ...(dinheiro !== undefined ? { valorRecebidoDinheiroCentavos: dinheiro } : {}) }, tentativaReceber.current);
       tentativaReceber.current = tentativa;
       const resultado = await receberMutation.mutateAsync({ comandaId: comanda.id, ...tentativa.variaveis });
       tentativaReceber.current = null;
@@ -166,10 +172,10 @@ export function ComandaDetail({ comanda, onClose, onBackToManagement, onCancelad
         title: resultado.saldoCentavos === 0 ? "Fechamento de comanda" : "Recebimento de comanda",
         identifier: resultado.comanda.identificador,
         issuedAt: resultado.recebimento.createdAt,
-        totalCentavos: resultado.recebimento.totalCentavos,
+        totalCentavos: resultado.recebimento.totalCentavos + resultado.descontoCentavos,
         items: [],
         payments: resultado.parcelas.map((parcela: { formaPagamento: "dinheiro" | "pix" | "cartao"; tipoCartao?: "debito" | "credito" | null; valorCentavos: number }) => ({ label: paymentLabel(parcela.formaPagamento, parcela.tipoCartao), valueCentavos: parcela.valorCentavos })),
-        details: [{ label: "Saldo restante", value: formatarCentavos(resultado.saldoCentavos) }, ...(resultado.recebimento.trocoCentavos ? [{ label: "Troco", value: formatarCentavos(resultado.recebimento.trocoCentavos) }] : [])],
+        details: [{ label: "Saldo restante", value: formatarCentavos(resultado.saldoCentavos) }, ...(resultado.descontoCentavos ? [{ label: "Desconto", value: formatarCentavos(resultado.descontoCentavos) }] : []), ...(resultado.recebimento.trocoCentavos ? [{ label: "Troco", value: formatarCentavos(resultado.recebimento.trocoCentavos) }] : [])],
       });
       toast.success(resultado.saldoCentavos === 0 ? "Comanda quitada" : "Recebimento parcial registrado");
       setRetornoAposComprovante(resultado.saldoCentavos === 0);
@@ -196,7 +202,7 @@ export function ComandaDetail({ comanda, onClose, onBackToManagement, onCancelad
               const isLoading = Boolean(loadingItems[item.id]);
               return <article key={item.id} className="py-3 first:pt-4 last:pb-4">
                 <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0"><h3 className="truncate text-sm font-medium text-text-primary">{item.produto.nome}</h3><p className="mt-0.5 text-xs text-text-muted">{rotuloApresentacaoComanda(item)} · {formatCurrency(item.precoUnitario)} cada</p></div>
+                  <div className="min-w-0"><h3 className="truncate text-sm font-medium text-text-primary">{item.produto.nome}</h3><p className="mt-0.5 text-xs text-text-muted">{rotuloApresentacaoComanda(item)} · {formatCurrency(item.precoUnitario)} cada{item.geloNovo !== undefined && item.geloNovo !== null ? ` · ${item.geloNovo ? "Gelo novo" : "Sem gelo"}` : ""}</p></div>
                   <p className="shrink-0 font-mono text-sm font-bold text-gold">{formatCurrency(item.subtotal)}</p>
                 </div>
                 <div className="mt-3 flex min-h-8 items-center justify-between gap-3">
@@ -231,7 +237,7 @@ export function ComandaDetail({ comanda, onClose, onBackToManagement, onCancelad
             <div className="flex items-end justify-between gap-3 pt-1"><span className="text-sm font-medium text-text-secondary">Saldo atual</span><span className={cn("font-mono text-3xl font-bold leading-none", saldoCentavos > 0 ? "text-gold" : "text-success")}>{formatarCentavos(saldoCentavos)}</span></div>
           </div>
 
-          {comanda.lancamentos && comanda.lancamentos.length > 0 && <div><p className="mb-1.5 text-xs font-medium uppercase tracking-wide text-text-muted">Extrato</p><div className="space-y-1">{comanda.lancamentos.map((lancamento) => <div key={lancamento.id} className="flex items-center justify-between gap-2 rounded-md bg-surface px-2 py-1.5 text-xs"><span className="min-w-0 truncate text-text-secondary">{lancamento.descricao}</span><span className={cn("shrink-0 font-mono", lancamento.tipo === "debito" ? "text-danger" : "text-success")}>{lancamento.tipo === "debito" ? "+" : "-"}{formatarCentavos(lancamento.valorCentavos)}</span>{mutationsEnabled && lancamento.tipo === "credito" && lancamento.origemTipo === "recebimento" && lancamento.origemId && <button disabled={estornarMutation.isPending} className="shrink-0 text-danger underline disabled:opacity-50" onClick={async () => { if (!mutationsEnabled) return; try { await estornarMutation.mutateAsync({ comandaId: comanda.id, recebimentoId: lancamento.origemId! }); toast.success("Recebimento estornado"); } catch (error) { toast.error(error instanceof Error ? error.message : "Erro ao estornar"); } }}>Estornar</button>}</div>)}</div></div>}
+          {comanda.lancamentos && comanda.lancamentos.length > 0 && <div><p className="mb-1.5 text-xs font-medium uppercase tracking-wide text-text-muted">Extrato</p><div className="space-y-1">{comanda.lancamentos.map((lancamento) => <div key={lancamento.id} className="flex items-center justify-between gap-2 rounded-md bg-surface px-2 py-1.5 text-xs"><span className="min-w-0 truncate text-text-secondary">{lancamento.descricao}</span><span className={cn("shrink-0 font-mono", lancamento.tipo === "debito" ? "text-danger" : "text-success")}>{lancamento.tipo === "debito" ? "+" : "-"}{formatarCentavos(lancamento.valorCentavos)}</span>{(mutationsEnabled || receiptReversalEnabled) && lancamento.tipo === "credito" && lancamento.origemTipo === "recebimento" && lancamento.origemId && <button disabled={estornarMutation.isPending} className="shrink-0 text-danger underline disabled:opacity-50" onClick={async () => { try { await estornarMutation.mutateAsync({ comandaId: comanda.id, recebimentoId: lancamento.origemId! }); toast.success("Recebimento estornado"); } catch (error) { toast.error(error instanceof Error ? error.message : "Erro ao estornar"); } }}>Estornar</button>}</div>)}</div></div>}
 
           {isAberta && !mutationsEnabled && <div className="rounded-lg border border-border bg-surface px-3 py-2 text-center text-xs text-text-muted">Modo consulta · alterações desabilitadas</div>}
           {!isAberta && <div className="rounded-lg border border-border bg-surface px-3 py-2 text-center text-xs text-text-muted">{comanda.status === "fechada" ? `Fechada em ${formatTime(comanda.fechadaAt)}` : "Comanda cancelada"}</div>}
@@ -240,7 +246,7 @@ export function ComandaDetail({ comanda, onClose, onBackToManagement, onCancelad
         {isAberta && mutationsEnabled && <div className="shrink-0 space-y-2 border-t border-border p-3"><Button className="h-12 w-full text-base font-bold" onClick={abrirRecebimento} disabled={receberMutation.isPending || saldoCentavos <= 0}>{receberMutation.isPending ? <span className="size-4 animate-spin rounded-full border-2 border-background/30 border-t-background" /> : <CheckCircle className="size-5" aria-hidden="true" />}Receber</Button><AlertDialog><AlertDialogTrigger asChild><Button variant="ghost" size="sm" className="w-full text-danger hover:bg-danger/5 hover:text-danger"><XCircle className="size-3.5" />Cancelar comanda</Button></AlertDialogTrigger><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>Cancelar esta comanda?</AlertDialogTitle><AlertDialogDescription>A comanda <strong className="text-text-primary">"{comanda.identificador}"</strong> com total de <strong className="text-gold">{formatCurrency(comanda.total)}</strong> será cancelada. Esta ação não pode ser desfeita.</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>Voltar</AlertDialogCancel><AlertDialogAction className="border border-danger/20 bg-danger/10 text-danger hover:bg-danger/20" onClick={handleCancelar}>Sim, cancelar</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog></div>}
       </aside>
 
-      <Dialog open={showReceber} onOpenChange={setShowReceber}><DialogContent><DialogHeader><DialogTitle>Receber comanda</DialogTitle><DialogDescription>Saldo atual: {formatarCentavos(saldoCentavos)}. Um recebimento parcial mantém a comanda aberta; saldo zero fecha automaticamente.</DialogDescription></DialogHeader><div className="space-y-3"><div><label className="text-xs text-text-muted">Valor a receber</label><Input value={valorReceber} onChange={(event) => { setValorReceber(event.target.value); try { const valor = lerCentavos(event.target.value); setParcelas([{ formaPagamento: "dinheiro", valorCentavos: valor }]); setEntregue(event.target.value); } catch {} }} /></div><PaymentParts totalCentavos={(() => { try { return lerCentavos(valorReceber); } catch { return 0; } })()} parcelas={parcelas} onChange={setParcelas} entregue={entregue} onEntregueChange={setEntregue} /></div><DialogFooter><Button variant="outline" onClick={() => setShowReceber(false)}>Cancelar</Button><Button onClick={handleReceber} disabled={receberMutation.isPending || !mutationsEnabled}>Confirmar recebimento</Button></DialogFooter></DialogContent></Dialog>
+      <Dialog open={showReceber} onOpenChange={setShowReceber}><DialogContent><DialogHeader><DialogTitle>Receber comanda</DialogTitle><DialogDescription>Saldo atual: {formatarCentavos(saldoCentavos)}. Informe um desconto para abater a diferença sem registrá-la como pagamento.</DialogDescription></DialogHeader><div className="space-y-3"><div><label className="text-xs text-text-muted">Desconto (R$)</label><Input value={desconto} inputMode="decimal" placeholder="0,00" onChange={(event) => { setDesconto(event.target.value); try { const valorDesconto = lerCentavos(event.target.value); const valorRecebido = saldoCentavos - valorDesconto; if (valorRecebido < 0) return; const texto = (valorRecebido / 100).toFixed(2).replace(".", ","); setValorReceber(texto); setParcelas(valorRecebido ? [{ formaPagamento: "dinheiro", valorCentavos: valorRecebido }] : []); setEntregue(texto); } catch {} }} /></div><div><label className="text-xs text-text-muted">Valor a receber</label><Input value={valorReceber} onChange={(event) => { setValorReceber(event.target.value); try { const valor = lerCentavos(event.target.value); setParcelas(valor ? [{ formaPagamento: "dinheiro", valorCentavos: valor }] : []); setEntregue(event.target.value); } catch {} }} /></div><PaymentParts totalCentavos={(() => { try { return lerCentavos(valorReceber); } catch { return 0; } })()} parcelas={parcelas} onChange={setParcelas} entregue={entregue} onEntregueChange={setEntregue} /></div><DialogFooter><Button variant="outline" onClick={() => setShowReceber(false)}>Cancelar</Button><Button onClick={handleReceber} disabled={receberMutation.isPending || !mutationsEnabled}>Confirmar recebimento</Button></DialogFooter></DialogContent></Dialog>
       <StockConfirmationModal open={confirmacoesIncremento.length > 0} confirmacoes={confirmacoesIncremento} nomes={incrementoPendente ? { [incrementoPendente.produtoId]: incrementoPendente.produto.nome } : {}} onDismiss={() => { setIncrementoPendente(null); setConfirmacoesIncremento([]); }} onConfirm={confirmarIncremento} pending={addItemMutation.isPending} disabled={!mutationsEnabled} />
       <ReceiptPreviewDialog
         open={Boolean(receipt)}

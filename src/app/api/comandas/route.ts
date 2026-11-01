@@ -93,10 +93,16 @@ export async function GET(request: NextRequest) {
       .where(whereClause)
       .orderBy(desc(comanda.createdAt));
     const rows = limit === undefined ? await consulta : await consulta.limit(limit);
-    const comandasComItens = await Promise.all(rows.map(async (conta) => {
+    // Não dispare um grupo de leituras por comanda em paralelo. O cliente de
+    // banco é intencionalmente limitado a uma conexão por instância para o
+    // Transaction Pooler; a concorrência aqui era a principal origem de
+    // requisições em Pending.
+    const comandasComItens = [];
+    for (const conta of rows) {
       const extrato = await obterExtratoComanda(conta.id);
-      return { ...conta, total: extrato.saldoCentavos / 100, saldoCentavos: extrato.saldoCentavos, cliente: extrato.cliente, lancamentos: extrato.lancamentos, itens: await obterItensComanda(conta.id) };
-    }));
+      const itens = await obterItensComanda(conta.id);
+      comandasComItens.push({ ...conta, total: extrato.saldoCentavos / 100, saldoCentavos: extrato.saldoCentavos, cliente: extrato.cliente, lancamentos: extrato.lancamentos, itens });
+    }
 
     return NextResponse.json({ data: comandasComItens });
   } catch (error) {

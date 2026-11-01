@@ -15,6 +15,7 @@ const addItemSchema = z.object({
   produtoId: z.number().int().positive(),
   apresentacaoId: z.number().int().positive().optional(),
   quantidade: z.number().int().positive().default(1),
+  geloNovo: z.boolean().optional(),
   idempotencyKey: z.string().trim().min(1),
   confirmacoes: z.array(z.any()).optional(),
 });
@@ -43,7 +44,7 @@ export async function POST(
     if (cmd.comanda.status !== "aberta") return NextResponse.json({ ok: false, code: "COMANDA_INVALIDA", error: "Comanda não está aberta", idempotencyKey }, { status: 409 });
     const resultado = await finalizarConsumo({
       idempotencyKey: parsed.data.idempotencyKey,
-      itens: [{ produtoId: parsed.data.produtoId, apresentacaoId: parsed.data.apresentacaoId, quantidade: parsed.data.quantidade, comandaIntegralId: comandaId }],
+      itens: [{ produtoId: parsed.data.produtoId, apresentacaoId: parsed.data.apresentacaoId, quantidade: parsed.data.quantidade, geloNovo: parsed.data.geloNovo, comandaIntegralId: comandaId }],
       parcelas: [], confirmacoes: parsed.data.confirmacoes,
     });
     const extrato = await obterExtratoComanda(comandaId);

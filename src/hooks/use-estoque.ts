@@ -23,11 +23,12 @@ async function enviar<T>(url: string, input: unknown): Promise<T> {
 }
 
 export function useSaldosEstoque() { return useQuery({ queryKey: keys.saldos, queryFn: () => obter<SaldoProduto[]>("/api/estoque/saldos") }); }
-export function useMovimentosEstoque(filtros: { produtoId?: number; inicio?: string; fim?: string } = {}) {
+export function useMovimentosEstoque(filtros: { produtoId?: number; inicio?: string; fim?: string; limit?: number } = {}) {
   const query = new URLSearchParams();
   if (filtros.produtoId) query.set("produtoId", String(filtros.produtoId));
   if (filtros.inicio) query.set("inicio", filtros.inicio);
   if (filtros.fim) query.set("fim", filtros.fim);
+  if (filtros.limit) query.set("limit", String(filtros.limit));
   return useQuery({ queryKey: [...keys.movimentos, filtros], queryFn: () => obter<MovimentoAPI[]>(`/api/estoque/movimentos?${query}`) });
 }
 async function invalidarCachesEstoque(qc: QueryClient) {

@@ -24,7 +24,7 @@ const confirmacaoSchema = z.discriminatedUnion("tipo", [
 ]);
 const inputSchema = z.object({
   idempotencyKey: z.string().trim().min(1).max(200),
-  itens: z.array(z.object({ produtoId: positivo, apresentacaoId: positivo.nullish(), quantidade: positivo, rateios: z.array(parteSchema).optional(), comandaIntegralId: positivo.optional() })).min(1).max(500),
+  itens: z.array(z.object({ produtoId: positivo, apresentacaoId: positivo.nullish(), quantidade: positivo, geloNovo: z.boolean().optional(), rateios: z.array(parteSchema).optional(), comandaIntegralId: positivo.optional() })).min(1).max(500),
   descontoCentavos: inteiro.nonnegative().default(0),
   descontoPercentual: z.number().finite().min(0).max(100).default(0),
   parcelas: z.array(z.object({ formaPagamento: forma, tipoCartao: z.enum(["debito", "credito"]).optional(), valorCentavos: positivo })).default([]),
@@ -77,7 +77,7 @@ function normalizar(input: FinalizarConsumoInput) {
   // A ordem dos itens é material: determina o último item que recebe o resto do desconto.
   // Confirmações autorizam o plano atual e não alteram a identidade financeira do pedido.
   const canonico = {
-    itens: pedido.itens.map((i) => ({ produtoId: i.produtoId, apresentacaoId: i.apresentacaoId ?? null, quantidade: i.quantidade, ...(i.comandaIntegralId ? { comandaIntegralId: i.comandaIntegralId } : {}), rateios: i.rateios?.map((p) => p.destino === "pagamento_imediato" ? { destino: p.destino, valorCentavos: p.valorCentavos } : { destino: p.destino, valorCentavos: p.valorCentavos, comandaId: p.comandaId ?? null, novoCliente: p.novoCliente ? { nome: p.novoCliente.nome, telefone: p.novoCliente.telefone || null } : null, referenciaNovoCliente: p.referenciaNovoCliente ?? null }) ?? null })),
+    itens: pedido.itens.map((i) => ({ produtoId: i.produtoId, apresentacaoId: i.apresentacaoId ?? null, quantidade: i.quantidade, geloNovo: i.geloNovo ?? null, ...(i.comandaIntegralId ? { comandaIntegralId: i.comandaIntegralId } : {}), rateios: i.rateios?.map((p) => p.destino === "pagamento_imediato" ? { destino: p.destino, valorCentavos: p.valorCentavos } : { destino: p.destino, valorCentavos: p.valorCentavos, comandaId: p.comandaId ?? null, novoCliente: p.novoCliente ? { nome: p.novoCliente.nome, telefone: p.novoCliente.telefone || null } : null, referenciaNovoCliente: p.referenciaNovoCliente ?? null }) ?? null })),
     descontoCentavos: pedido.descontoCentavos, descontoPercentual: pedido.descontoPercentual,
     parcelas: pedido.parcelas, valorRecebidoDinheiroCentavos: pedido.valorRecebidoDinheiroCentavos ?? null, versaoRateio: pedido.versaoRateio ?? null, cotacaoFingerprint: pedido.cotacaoFingerprint ?? null,
     pagamentoLegado: pedido.pagamentoLegado ?? null,
@@ -86,7 +86,7 @@ function normalizar(input: FinalizarConsumoInput) {
 }
 
 const legadoSchema = z.object({
-  itens: z.array(z.object({ produtoId: positivo, quantidade: positivo }).strict()).min(1),
+  itens: z.array(z.object({ produtoId: positivo, quantidade: positivo, geloNovo: z.boolean().optional() }).strict()).min(1),
   formaPagamento: forma,
   tipoCartao: z.enum(["debito", "credito"]).optional(),
   valorRecebido: z.number().finite().nonnegative().optional(),
@@ -157,7 +157,7 @@ function distribuirDesconto(subtotais: number[], desconto: number): number[] {
 async function resolverCotacaoInterna(pedido: Pedido, tx: EstoqueTx, agora: Date) {
   const promos = await promocoesAtuais(tx);
   const demandas: Demanda[] = [];
-  const itens = [] as Array<{ input: Pedido["itens"][number]; produto: Produto; apresentacaoId: number | null; apresentacaoNome: string | null; preco: number; bruto: number; promocional: number; ingredientes: { ingredienteId: number; nomeIngrediente: string; quantidadeMl: number | null; quantidadeUnidades: number | null }[] }>;
+  const itens = [] as Array<{ input: Pedido["itens"][number]; produto: Produto; apresentacaoId: number | null; apresentacaoNome: string | null; preco: number; precoCobranca: number; bruto: number; promocional: number; ingredientes: { ingredienteId: number; nomeIngrediente: string; quantidadeMl: number | null; quantidadeUnidades: number | null }[] }>;
   for (const item of pedido.itens) {
     const [p] = await tx.select().from(produto).where(eq(produto.id, item.produtoId)).limit(1);
     if (!p?.ativo) throw new ErroVenda("PRODUTO_INVALIDO", `Produto ${item.produtoId} não encontrado ou inativo.`);
@@ -167,6 +167,10 @@ async function resolverCotacaoInterna(pedido: Pedido, tx: EstoqueTx, agora: Date
     const preco = a?.precoCentavos ?? centavos(p.preco);
     if (!Number.isSafeInteger(preco) || preco <= 0) throw new ErroVenda("PRECO_INVALIDO", "Preço deve ser positivo em centavos seguros.");
     const precoPromocional = promos.filter((promo) => promo.produtoIds.includes(p.id) && isPromocaoValida(promo, agora)).reduce((menor, promo) => Math.min(menor, aplicarPromocaoCentavos(preco, promo).precoFinalCentavos), preco);
+    if (item.geloNovo !== undefined && p.categoria !== "copao") throw new ErroVenda("GELO_NOVO_INVALIDO", "A opção de gelo é exclusiva para copões.");
+    if (p.categoria === "copao" && item.geloNovo === undefined) throw new ErroVenda("GELO_NOVO_OBRIGATORIO", "Informe se o gelo do copão é novo.");
+    // Promoções não acumulam com o desconto de gelo. Sem promoção, gelo não novo reduz R$ 2,00.
+    const precoCobranca = item.geloNovo === false && precoPromocional === preco ? Math.max(0, preco - 200) : precoPromocional;
     const ingredientes: { ingredienteId: number; nomeIngrediente: string; quantidadeMl: number | null; quantidadeUnidades: number | null }[] = [];
     if (p.tipoEstoque === "unidade" || p.tipoEstoque === "liquido") {
       const tipoSaldo = a?.tipoSaldo ?? "unidades_fechadas";
@@ -190,20 +194,20 @@ async function resolverCotacaoInterna(pedido: Pedido, tx: EstoqueTx, agora: Date
         } else throw new ErroVenda("FICHA_INVALIDA", "A unidade de medida do ingrediente não corresponde ao seu controle de estoque.");
       }
     }
-    itens.push({ input: item, produto: p, apresentacaoId: a?.id ?? null, apresentacaoNome: a?.nome ?? null, preco, bruto: seguro(preco * item.quantidade, "Subtotal bruto"), promocional: seguro(precoPromocional * item.quantidade, "Subtotal promocional"), ingredientes });
+    itens.push({ input: item, produto: p, apresentacaoId: a?.id ?? null, apresentacaoNome: a?.nome ?? null, preco, precoCobranca, bruto: seguro(preco * item.quantidade, "Subtotal bruto"), promocional: seguro(precoCobranca * item.quantidade, "Subtotal promocional"), ingredientes });
   }
   const bruto = soma(itens.map((i) => i.bruto));
   const aposPromocoes = soma(itens.map((i) => i.promocional));
   const descontoManual = pedido.descontoPercentual ? percentual(aposPromocoes, pedido.descontoPercentual) : pedido.descontoCentavos;
   const finais = distribuirDesconto(itens.map((i) => i.promocional), descontoManual);
   const totalFinalCentavos = soma(finais);
-  const base = { itens: itens.map((item, indice) => ({ produtoId: item.produto.id, apresentacaoId: item.apresentacaoId, nomeProduto: item.produto.nome, apresentacaoNome: item.apresentacaoNome, quantidade: item.input.quantidade, precoUnitarioCentavos: item.preco, subtotalCentavos: finais[indice] })), totalBrutoCentavos: bruto, descontoCentavos: bruto - totalFinalCentavos, totalFinalCentavos };
+  const base = { itens: itens.map((item, indice) => ({ produtoId: item.produto.id, apresentacaoId: item.apresentacaoId, nomeProduto: item.produto.nome, apresentacaoNome: item.apresentacaoNome, quantidade: item.input.quantidade, geloNovo: item.input.geloNovo ?? null, precoUnitarioCentavos: item.precoCobranca, subtotalCentavos: finais[indice] })), totalBrutoCentavos: bruto, descontoCentavos: bruto - totalFinalCentavos, totalFinalCentavos };
   return { ...base, fingerprint: createHash("sha256").update(JSON.stringify(base)).digest("hex"), itensResolvidos: itens, finais, demandas };
 }
 
 type CotacaoInterna = Awaited<ReturnType<typeof resolverCotacaoInterna>>;
 export type CotacaoConsumo = Omit<CotacaoInterna, "itensResolvidos" | "finais" | "demandas">;
-export async function cotarConsumo(input: { itens: { produtoId: number; apresentacaoId?: number | null; quantidade: number }[]; descontoCentavos?: number; descontoPercentual?: number }, conexao: PostgresDb = obterDbPostgres(), agora = new Date()): Promise<CotacaoConsumo> {
+export async function cotarConsumo(input: { itens: { produtoId: number; apresentacaoId?: number | null; quantidade: number; geloNovo?: boolean }[]; descontoCentavos?: number; descontoPercentual?: number }, conexao: PostgresDb = obterDbPostgres(), agora = new Date()): Promise<CotacaoConsumo> {
   const { pedido } = normalizar({ idempotencyKey: "cotacao", itens: input.itens.map((item) => ({ ...item, rateios: [] })), parcelas: [], descontoCentavos: input.descontoCentavos, descontoPercentual: input.descontoPercentual });
   return conexao.transaction(async (tx) => { const { itensResolvidos: _i, finais: _f, demandas: _d, ...cotacao } = await resolverCotacaoInterna(pedido, tx, agora); return cotacao; });
 }
@@ -309,7 +313,7 @@ export async function finalizarConsumo(input: FinalizarConsumoInput, conexao: Po
     const [registro] = await tx.insert(consumo).values({ caixaId: caixa.id, idempotencyKey: pedido.idempotencyKey, requestFingerprint, totalBrutoCentavos: bruto, descontoCentavos: bruto - totalFinal, totalFinalCentavos: totalFinal, createdAt: agora }).returning();
     const novasComandas = new Map<string, number>();
     for (const [indice, item] of itens.entries()) {
-      const [itemSalvo] = await tx.insert(consumoItem).values({ consumoId: registro.id, produtoId: item.produto.id, apresentacaoId: item.apresentacaoId, nomeProduto: item.produto.nome, quantidade: item.input.quantidade, precoUnitarioCentavos: item.preco, subtotalCentavos: finais[indice], createdAt: agora }).returning();
+      const [itemSalvo] = await tx.insert(consumoItem).values({ consumoId: registro.id, produtoId: item.produto.id, apresentacaoId: item.apresentacaoId, nomeProduto: item.produto.nome, quantidade: item.input.quantidade, precoUnitarioCentavos: item.precoCobranca, subtotalCentavos: finais[indice], geloNovo: item.input.geloNovo ?? null, createdAt: agora }).returning();
       if (item.ingredientes.length) await tx.insert(consumoItemIngrediente).values(item.ingredientes.map((i) => ({ ...i, consumoItemId: itemSalvo.id, createdAt: agora })));
       for (const [indiceParte, parte] of partes[indice].entries()) {
         let comandaId: number | null = null;

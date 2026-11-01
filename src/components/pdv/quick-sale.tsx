@@ -53,6 +53,7 @@ import { QuickSaleCart } from "./quick-sale-cart";
 import { QuickSaleReview } from "./quick-sale-review";
 import { QuickSaleReviewBar } from "./quick-sale-review-bar";
 import { produtoUnicoParaBusca } from "./quick-sale-catalog-state";
+import { IceChoiceDialog } from "./ice-choice-dialog";
 
 // ─── Constantes ───────────────────────────────────────────────────────────────
 
@@ -98,6 +99,7 @@ export function QuickSale() {
   const [cotacao, setCotacao] = useState<CotacaoVendaAPI | null>(null);
   const cotacaoRef = useRef<CotacaoVendaAPI | null>(null);
   const [cotando, setCotando] = useState(false);
+  const [copaoPendente, setCopaoPendente] = useState<{ produto: ProdutoAPI; apresentacaoId?: number } | null>(null);
 
   // ── Mobile: tab ativo ──
   // "produtos" = grid de produtos, "carrinho" = sacola + pagamento
@@ -149,14 +151,14 @@ export function QuickSale() {
 
   // ── Ações do carrinho ──────────────────────────────────────────────────────
 
-  const addToCart = useCallback((produto: ProdutoAPI, apresentacaoId?: number) => {
+  const addToCart = useCallback((produto: ProdutoAPI, apresentacaoId?: number, geloNovo?: boolean) => {
     const apresentacao = produto.apresentacoes?.find((a) => a.id === apresentacaoId && a.ativo);
     const precoBase = apresentacao?.precoCentavos ? apresentacao.precoCentavos / 100 : produto.preco;
-    const cartKey = `${produto.id}:${apresentacao?.id ?? "base"}`;
+    const cartKey = `${produto.id}:${apresentacao?.id ?? "base"}:${geloNovo ?? "padrao"}`;
     const promo = melhorPromocaoPara(produto.id, precoBase, promocoesAtivas);
     const precoComPromocao = promo
       ? aplicarPromocao(precoBase, promo).precoFinal
-      : precoBase;
+      : geloNovo === false ? Math.max(0, precoBase - 2) : precoBase;
 
     setCart((prev) => {
       const existing = prev.find((i) => i.cartKey === cartKey);
@@ -171,6 +173,7 @@ export function QuickSale() {
         apresentacaoId: apresentacao?.id ?? null,
         apresentacaoNome: apresentacao?.nome ?? null,
         nome: produto.nome,
+        geloNovo,
         preco: precoBase,
         quantidade: 1,
         precoComPromocao,
@@ -189,6 +192,11 @@ export function QuickSale() {
     setLastAdded(produto.id);
     setTimeout(() => setLastAdded((p) => (p === produto.id ? null : p)), 600);
   }, [promocoesAtivas]);
+
+  const iniciarAdicao = useCallback((produto: ProdutoAPI, apresentacaoId?: number) => {
+    if (produto.categoria === "copao") { setCopaoPendente({ produto, apresentacaoId }); return; }
+    addToCart(produto, apresentacaoId);
+  }, [addToCart]);
 
   const increaseQty = useCallback((cartKey: string) => {
     setCart((prev) =>
@@ -233,7 +241,7 @@ export function QuickSale() {
         const res = await fetch(`/api/produtos?barcode=${encodeURIComponent(barcode)}`);
         const json = await res.json();
         if (json.data) {
-          addToCart(json.data);
+          iniciarAdicao(json.data);
         } else {
           toast.warning(`Código ${barcode} não cadastrado`);
         }
@@ -259,7 +267,7 @@ export function QuickSale() {
     }
     try {
       const payload: VendaPayload = {
-        itens: cart.map((i) => ({ produtoId: i.produtoId, quantidade: i.quantidade })),
+        itens: cart.map((i) => ({ produtoId: i.produtoId, quantidade: i.quantidade, geloNovo: i.geloNovo })),
         formaPagamento,
         ...(formaPagamento === "cartao" && tipoCartao ? { tipoCartao } : {}),
         ...(formaPagamento === "dinheiro" && !isNaN(valorRecebido) ? { valorRecebido } : {}),
@@ -288,7 +296,7 @@ export function QuickSale() {
   const obterCotacao = async () => {
     try {
       setCotando(true);
-      const atual = await cotarVenda({ itens: cart.map((item) => ({ produtoId: item.produtoId, apresentacaoId: item.apresentacaoId, quantidade: item.quantidade })), ...(desconto?.tipo === "valor" ? { descontoCentavos: Math.round(parseFloat(desconto.valor.replace(",", ".")) * 100) } : {}), ...(desconto?.tipo === "percentual" ? { descontoPercentual: parseFloat(desconto.valor.replace(",", ".")) } : {}) });
+      const atual = await cotarVenda({ itens: cart.map((item) => ({ produtoId: item.produtoId, apresentacaoId: item.apresentacaoId, quantidade: item.quantidade, geloNovo: item.geloNovo })), ...(desconto?.tipo === "valor" ? { descontoCentavos: Math.round(parseFloat(desconto.valor.replace(",", ".")) * 100) } : {}), ...(desconto?.tipo === "percentual" ? { descontoPercentual: parseFloat(desconto.valor.replace(",", ".")) } : {}) });
       setCotacao(atual); cotacaoRef.current = atual; return atual;
     } catch (err) { toast.error(err instanceof Error ? err.message : "Erro ao calcular cotação"); return null; }
     finally { setCotando(false); }
@@ -306,7 +314,7 @@ export function QuickSale() {
     const finais = atual.itens.map((item) => item.subtotalCentavos);
     const rateios = alocarPartesNosItens(finais, draft.partes);
     const rascunho: Omit<VendaIntegradaPayload, "idempotencyKey"> = {
-      itens: cart.map((item, indice) => ({ produtoId: item.produtoId, apresentacaoId: item.apresentacaoId, quantidade: item.quantidade, rateios: rateios[indice].map((parte) => {
+      itens: cart.map((item, indice) => ({ produtoId: item.produtoId, apresentacaoId: item.apresentacaoId, quantidade: item.quantidade, geloNovo: item.geloNovo, rateios: rateios[indice].map((parte) => {
         const destino = draft.partes.find((p) => p.id === parte.parteId)!.destino;
         if (destino.tipo === "imediato") return { destino: "pagamento_imediato" as const, valorCentavos: parte.valorCentavos };
         if (destino.tipo === "comanda") return { destino: "comanda" as const, valorCentavos: parte.valorCentavos, comandaId: destino.comandaId };
@@ -359,9 +367,9 @@ export function QuickSale() {
       if (search.trim()) toast.info("Refine a busca para selecionar apenas um produto.");
       return;
     }
-    addToCart(produto);
+    iniciarAdicao(produto);
     setSearch("");
-  }, [addToCart, produtos, search]);
+  }, [iniciarAdicao, produtos, search]);
 
   // ─── Seção do Grid de Produtos ────────────────────────────────────────────
   const ProdutosPanel = (
@@ -377,7 +385,7 @@ export function QuickSale() {
       onBuscaChange={setSearch}
       onCategoriaChange={setCategoria}
       onConfirmarBusca={confirmarBusca}
-      onAdd={addToCart}
+      onAdd={iniciarAdicao}
       onRetry={() => refetchProdutos()}
       getPromocao={getPromocaoProduto}
     />
@@ -739,6 +747,16 @@ export function QuickSale() {
         onApply={setDesconto}
         onRemove={() => setDesconto(null)}
         onClose={() => setShowDiscountModal(false)}
+      />
+      <IceChoiceDialog
+        open={copaoPendente !== null}
+        produtoNome={copaoPendente?.produto.nome ?? null}
+        onClose={() => setCopaoPendente(null)}
+        onChoose={(geloNovo) => {
+          if (!copaoPendente) return;
+          addToCart(copaoPendente.produto, copaoPendente.apresentacaoId, geloNovo);
+          setCopaoPendente(null);
+        }}
       />
       <ReceiptModal
         open={showReceipt}

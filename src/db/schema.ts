@@ -283,7 +283,7 @@ export const caixaSessao = sqliteTable("caixa_sessao", {
   canceladaAt: integer("cancelada_at", { mode: "timestamp" }),
   fechamentoCanceladoAt: integer("fechamento_cancelado_at", { mode: "timestamp" }),
 }, (table) => ({
-  dataOperacionalAtiva: uniqueIndex("caixa_sessao_data_operacional_ativa_unique").on(table.dataOperacional).where(sql`${table.status} <> 'cancelado'`),
+  dataOperacionalAberta: uniqueIndex("caixa_sessao_data_operacional_ativa_unique").on(table.dataOperacional).where(sql`${table.status} = 'aberto'`),
 }));
 
 export const consumo = sqliteTable("consumo", {
@@ -311,6 +311,7 @@ export const consumoItem = sqliteTable("consumo_item", {
   quantidade: integer("quantidade").notNull(),
   precoUnitarioCentavos: integer("preco_unitario_centavos").notNull(),
   subtotalCentavos: integer("subtotal_centavos").notNull(),
+  geloNovo: integer("gelo_novo", { mode: "boolean" }),
   createdAt: integer("created_at", { mode: "timestamp" }).notNull().default(sql`(unixepoch())`),
 }, (table) => ({
   idx_consumo: index("idx_consumo_item_consumo").on(table.consumoId),

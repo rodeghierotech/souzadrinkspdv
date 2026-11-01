@@ -14,7 +14,7 @@ import {
   vendaItem,
   type FormaPagamento,
 } from "@/db/schema.postgres";
-import { inArray } from "drizzle-orm";
+import { desc, inArray } from "drizzle-orm";
 import { dataOperacional } from "@/lib/domain/business-date";
 
 export type OrigemHistorico = "legado" | "novo";
@@ -50,6 +50,7 @@ export type RegistroHistorico = {
   parcelas?: Array<{ formaPagamento: FormaPagamento; tipoCartao?: "debito" | "credito" | null; valorCentavos: number }>;
   destinos?: Array<{ label: string; tipo: "imediato" | "comanda"; valorCentavos: number; saldoRestanteCentavos: number | null }>;
   comandaLabel?: string | null;
+  comandaId?: number;
   clienteLabel?: string | null;
   saldoRestanteCentavos?: number | null;
   detalhes?: Array<{ label: string; value: string }>;
@@ -154,11 +155,17 @@ export async function listarHistorico(filtros: FiltrosHistorico = {}, conexao: P
   // Começa pelas fontes que realmente geram uma linha no histórico. Em uma base
   // recém-iniciada, evita consultas de itens, rateios e comandas que não têm
   // relação alguma para carregar.
-  const vendasLegadas = await conexao.select().from(venda);
-  const consumos = await conexao.select().from(consumo);
-  const recebimentos = await conexao.select().from(recebimento);
-  const caixas = await conexao.select().from(caixaSessao);
-  const sangrias = await conexao.select().from(sangriaCaixa);
+  // Buscar no máximo o mesmo número de registros solicitado em cada fonte é
+  // suficiente para calcular o histórico final ordenado: um registro que já
+  // esteja fora dos N mais recentes da sua própria fonte não pode aparecer nos
+  // N mais recentes do conjunto inteiro. Isso evita ler tabelas comerciais
+  // completas a cada abertura da tela de caixa.
+  const limiteFonte = Math.min(Math.max(Number.isSafeInteger(filtros.limit) ? filtros.limit! : 50, 1), 200);
+  const vendasLegadas = await conexao.select().from(venda).orderBy(desc(venda.createdAt)).limit(limiteFonte);
+  const consumos = await conexao.select().from(consumo).orderBy(desc(consumo.createdAt)).limit(limiteFonte);
+  const recebimentos = await conexao.select().from(recebimento).orderBy(desc(recebimento.createdAt)).limit(limiteFonte);
+  const caixas = await conexao.select().from(caixaSessao).orderBy(desc(caixaSessao.abertaAt)).limit(limiteFonte);
+  const sangrias = await conexao.select().from(sangriaCaixa).orderBy(desc(sangriaCaixa.createdAt)).limit(limiteFonte);
   const vendaIds = vendasLegadas.map((item) => item.id);
   const consumoIds = consumos.map((item) => item.id);
   const recebimentoIds = recebimentos.map((item) => item.id);
@@ -279,7 +286,7 @@ export async function listarHistorico(filtros: FiltrosHistorico = {}, conexao: P
           id: item.id,
           vendaId: vendaNova.id,
           produtoId: item.produtoId,
-          nomeProduto: item.nomeProduto + (itemIntegral ? "" : " (parte rateada)"),
+          nomeProduto: `${item.nomeProduto}${item.geloNovo === null ? "" : item.geloNovo ? " · Gelo novo" : " · Sem gelo"}${itemIntegral ? "" : " (parte rateada)"}`,
           quantidade: itemIntegral ? item.quantidade : 1,
           precoUnitario: itemIntegral ? item.precoUnitarioCentavos / 100 : valorRateado / 100,
           subtotal: valorRateado / 100,
@@ -305,6 +312,7 @@ export async function listarHistorico(filtros: FiltrosHistorico = {}, conexao: P
       consumoId: vendaNova?.id,
       parcelas: partes.map((item) => ({ formaPagamento: item.formaPagamento, tipoCartao: item.tipoCartao, valorCentavos: item.valorCentavos })),
       comandaLabel: conta?.identificador ?? null,
+      comandaId: pagamento.comandaId ?? undefined,
       clienteLabel: pessoa?.nome ?? null,
       saldoRestanteCentavos: saldoRestante,
     });
@@ -362,7 +370,7 @@ export async function listarHistorico(filtros: FiltrosHistorico = {}, conexao: P
             id: item.id,
             vendaId: registro.id,
             produtoId: item.produtoId,
-            nomeProduto: item.nomeProduto + (itemIntegral ? "" : " (parte rateada)"),
+          nomeProduto: `${item.nomeProduto}${item.geloNovo === null ? "" : item.geloNovo ? " · Gelo novo" : " · Sem gelo"}${itemIntegral ? "" : " (parte rateada)"}`,
             quantidade: itemIntegral ? item.quantidade : 1,
             precoUnitario: itemIntegral ? item.precoUnitarioCentavos / 100 : valorRateado / 100,
             subtotal: valorRateado / 100,
