@@ -62,11 +62,19 @@ function calcularSaldo(lancamentos: { tipo: "debito" | "credito"; valorCentavos:
 export async function obterExtratoComanda(comandaId: number, conexao: Conexao = obterDbPostgres()) {
   idSeguro(comandaId, "Comanda");
   const database = cx(conexao);
-  const [conta] = await database.select().from(comanda).where(eq(comanda.id, comandaId)).limit(1);
-  if (!conta) throw new ErroComanda("COMANDA_NAO_ENCONTRADA", "Comanda não encontrada.", 404);
-  const [pessoa] = conta.clienteId ? await database.select().from(cliente).where(eq(cliente.id, conta.clienteId)).limit(1) : [];
+  const [cadastro] = await database.select({ comanda, cliente }).from(comanda)
+    .leftJoin(cliente, eq(cliente.id, comanda.clienteId)).where(eq(comanda.id, comandaId)).limit(1);
+  if (!cadastro) throw new ErroComanda("COMANDA_NAO_ENCONTRADA", "Comanda não encontrada.", 404);
+  const { comanda: conta, cliente: pessoa } = cadastro;
   const lancamentos = await database.select().from(comandaLancamento).where(eq(comandaLancamento.comandaId, conta.id)).orderBy(asc(comandaLancamento.id));
-  return { comanda: conta, cliente: pessoa, lancamentos, saldoCentavos: calcularSaldo(lancamentos) };
+  return { comanda: conta, cliente: pessoa ?? undefined, lancamentos, saldoCentavos: calcularSaldo(lancamentos) };
+}
+
+// O chamador já verificou a comanda na mesma transação.
+export async function calcularSaldoDosLancamentos(comandaId: number, tx: CommandTx) {
+  const lancamentos = await tx.select({ tipo: comandaLancamento.tipo, valorCentavos: comandaLancamento.valorCentavos })
+    .from(comandaLancamento).where(eq(comandaLancamento.comandaId, comandaId)).orderBy(asc(comandaLancamento.id));
+  return calcularSaldo(lancamentos);
 }
 
 export async function obterItensComanda(comandaId: number, conexao: Conexao = obterDbPostgres()) {
